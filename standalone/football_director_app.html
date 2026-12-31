@@ -2973,7 +2973,9 @@ function renderAcademy(){
               </td>
               <td class="py-2 text-right">
                 <button data-ac-promote="${p.id}" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">${svgIcon('arrowUp','w-3.5 h-3.5')} トップ昇格</button>
-                <button data-ac-del="${p.id}" class="ml-1 px-1.5 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">${svgIcon('x','w-3.5 h-3.5')}</button>
+                ${ui.confirmAcDel===p.id
+                  ? `<button data-ac-del-ok="${p.id}" class="ml-1 px-2 py-1 rounded bg-rose-500 text-white font-bold cursor-pointer">退団確定</button><button data-ac-del-cancel="1" class="ml-1 px-2 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">取消</button>`
+                  : `<button data-ac-del="${p.id}" class="ml-1 px-2 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-rose-400 cursor-pointer">退団</button>`}
               </td>
             </tr>`;
           }).join('')}
@@ -4090,7 +4092,9 @@ function bindEvents(){
     ui.game.players[pr.id]=pr; ui.game.academyPlayers=ui.game.academyPlayers.filter(x=>x.id!==ap.id);
     saveGame(); showToast(`${pr.name}（#${pr.number}）をトップチームへ昇格させました！`);
   });
-  document.querySelectorAll('[data-ac-del]').forEach(b=>b.onclick=()=>{ ui.game.academyPlayers=ui.game.academyPlayers.filter(x=>x.id!==b.dataset.acDel); saveGame(); render(); });
+  document.querySelectorAll('[data-ac-del]').forEach(b=>b.onclick=()=>{ ui.confirmAcDel=b.dataset.acDel; render(); });
+  document.querySelectorAll('[data-ac-del-cancel]').forEach(b=>b.onclick=()=>{ ui.confirmAcDel=null; render(); });
+  document.querySelectorAll('[data-ac-del-ok]').forEach(b=>b.onclick=()=>{ const tg=ui.game.academyPlayers.find(x=>x.id===b.dataset.acDelOk); ui.game.academyPlayers=ui.game.academyPlayers.filter(x=>x.id!==b.dataset.acDelOk); ui.confirmAcDel=null; saveGame(); if(tg) showToast(`${tg.name} はアカデミーを退団しました。`); render(); });
   document.querySelectorAll('[data-ac-focus]').forEach(s=>s.onchange=()=>{ const p=ui.game.academyPlayers.find(x=>x.id===s.dataset.acFocus); if(p){p.trainingFocus=s.value; saveGame();} });
   document.querySelectorAll('[data-ac-conv]').forEach(s=>s.onchange=()=>{ const p=ui.game.academyPlayers.find(x=>x.id===s.dataset.acConv); if(p){p.convertTarget=s.value||null; p.convertProgress=0; saveGame(); render();} });
 
@@ -4342,6 +4346,14 @@ window.addEventListener('keydown', e => {
   else if(e.key === 'ArrowLeft'){ e.preventDefault(); stepTitleClub(-1); }
 });
 window.addEventListener('themechange', drawLivePitch);
+try {
+  const onTitle = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fd_html_title') === '1';
+  if (!ui.game && !onTitle && hasSave()) {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const mig = migrateHtmlGameState(parsed);
+    if (mig) { ui.game = mig; ui.leagueDiv = mig.clubs[mig.playerClubId].division; }
+  }
+} catch {}
 render();
 </script>
 </body>

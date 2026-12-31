@@ -30,20 +30,37 @@ import type {
   TeamTrainingType,
 } from '../engine/types';
 
-const STORAGE_KEY = 'football_director_save_v1';
+import {
+  extractSummaryFromGame,
+  isExplicitTitleFlag,
+  loadActiveMatchStorage,
+  loadActiveTabStorage,
+  loadFromIndexedDb,
+  readSavedSummarySync,
+  saveActiveMatchStorage,
+  saveActiveTabStorage,
+  saveToIndexedDb,
+  setExplicitTitleFlag,
+  STORAGE_KEY,
+  type SavedCareerSummary,
+} from './saveStorage';
 
 export type NavTab = 'home' | 'squad' | 'roster' | 'training' | 'academy' | 'transfer' | 'league' | 'match';
+
+const VALID_TABS: NavTab[] = ['home', 'squad', 'roster', 'training', 'academy', 'transfer', 'league', 'match'];
 
 interface StoreState {
   game: GameState | null;
   activeTab: NavTab;
   selectedPlayerId: string | null;
   hasSavedGame: boolean;
+  savedSummary: SavedCareerSummary | null;
   activeMatch: LiveMatchState | null;
 
   setActiveTab: (tab: NavTab) => void;
   setSelectedPlayerId: (id: string | null) => void;
   setActiveMatch: (match: LiveMatchState | null) => void;
+  hydrateFromBackup: () => Promise<void>;
 
   startNewCareer: (clubId: string, customClub?: import('../engine/constants').ClubMaster) => void;
   loadSavedCareer: () => boolean;
@@ -116,15 +133,21 @@ function compactGameState(game: GameState, cpuHistCap = 4, newsCap = 30): GameSt
 
 function persistGame(game: GameState | null): void {
   if (!game) return;
+  let serialized = '';
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(game));
+    serialized = JSON.stringify(game);
+    localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     try {
       const compacted = compactGameState(game, 4, 30);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
+      serialized = JSON.stringify(compacted);
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch (err) {
       console.warn('セーブデータの保存に失敗しました（容量上限など）:', err);
     }
+  }
+  if (serialized) {
+    void saveToIndexedDb(serialized);
   }
 }
 
@@ -246,34 +269,152 @@ function syncTacticsAfterDeparture(
   return { lineupIds, benchIds };
 }
 
-export const useGameStore = create<StoreState>((set, get) => ({
-  game: null,
-  activeTab: 'home',
-  selectedPlayerId: null,
-  hasSavedGame: checkHasSave(),
-  activeMatch: null,
+function parseAndMigrateRaw(raw: string | null): GameState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as GameState;
+    if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId || !parsed.clubs[parsed.playerClubId]) {
+      return null;
+    }
+    return migrateGameState(parsed);
+  } catch {
+    return null;
+  }
+}
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
+function getInitialBootState(): {
+  game: GameState | null;
+  activeTab: NavTab;
+  hasSavedGame: boolean;
+  savedSummary: SavedCareerSummary | null;
+  activeMatch: LiveMatchState | null;
+} {
+  let savedGame: GameState | null = null;
+  try {
+    savedGame = parseAndMigrateRaw(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    savedGame = null;
+  }
+  const hasSave = Boolean(savedGame);
+  const summary = savedGame ? extractSummaryFromGame(savedGame) : readSavedSummarySync();
+  if (!savedGame || isExplicitTitleFlag()) {
+    return {
+      game: null,
+      activeTab: 'home',
+      hasSavedGame: hasSave,
+      savedSummary: summary,
+      activeMatch: null,
+    };
+  }
+  const savedTabRaw = loadActiveTabStorage();
+  const activeTab: NavTab =
+    savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
+  const storedMatch = loadActiveMatchStorage();
+  const curFx = savedGame.fixtures.find(
+    (f) =>
+      f.season === savedGame!.season &&
+      f.round === savedGame!.round &&
+      (f.homeClubId === savedGame!.playerClubId || f.awayClubId === savedGame!.playerClubId)
+  );
+  const activeMatch =
+    storedMatch && curFx && storedMatch.fixtureId === curFx.id && !curFx.played ? storedMatch : null;
+  if (!activeMatch && storedMatch) saveActiveMatchStorage(null);
+  return {
+    game: savedGame,
+    activeTab,
+    hasSavedGame: true,
+    savedSummary: summary,
+    activeMatch,
+  };
+}
+
+const initialBoot = getInitialBootState();
+
+export const useGameStore = create<StoreState>((set, get) => ({
+  game: initialBoot.game,
+  activeTab: initialBoot.activeTab,
+  selectedPlayerId: null,
+  hasSavedGame: initialBoot.hasSavedGame,
+  savedSummary: initialBoot.savedSummary,
+  activeMatch: initialBoot.activeMatch,
+
+  setActiveTab: (tab) => {
+    saveActiveTabStorage(tab);
+    set({ activeTab: tab });
+  },
   setSelectedPlayerId: (id) => set({ selectedPlayerId: id }),
-  setActiveMatch: (match) => set({ activeMatch: match }),
+  setActiveMatch: (match) => {
+    saveActiveMatchStorage(match);
+    set({ activeMatch: match });
+  },
+
+  hydrateFromBackup: async () => {
+    const cur = get();
+    if (cur.game) return;
+    const idbRaw = await loadFromIndexedDb();
+    const restored = parseAndMigrateRaw(idbRaw);
+    if (!restored) return;
+    // localStorageへ再同期
+    persistGame(restored);
+    const summary = extractSummaryFromGame(restored);
+    if (isExplicitTitleFlag()) {
+      set({ hasSavedGame: true, savedSummary: summary });
+      return;
+    }
+    const savedTabRaw = loadActiveTabStorage();
+    const activeTab: NavTab =
+      savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
+    set({
+      game: restored,
+      activeTab,
+      selectedPlayerId: null,
+      hasSavedGame: true,
+      savedSummary: summary,
+    });
+  },
 
   startNewCareer: (clubId, customClub) => {
+    setExplicitTitleFlag(false);
+    saveActiveTabStorage('home');
+    saveActiveMatchStorage(null);
     const g = createNewGame(clubId, customClub);
     persistGame(g);
-    set({ game: g, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
+    set({
+      game: g,
+      activeTab: 'home',
+      selectedPlayerId: null,
+      hasSavedGame: true,
+      savedSummary: extractSummaryFromGame(g),
+      activeMatch: null,
+    });
   },
 
   loadSavedCareer: () => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw) as GameState;
-      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId || !parsed.clubs[parsed.playerClubId]) {
-        return false;
-      }
-      const migrated = migrateGameState(parsed);
+      const migrated = parseAndMigrateRaw(localStorage.getItem(STORAGE_KEY));
+      if (!migrated) return false;
+      setExplicitTitleFlag(false);
       persistGame(migrated);
-      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
+      const storedMatch = loadActiveMatchStorage();
+      const curFx = migrated.fixtures.find(
+        (f) =>
+          f.season === migrated.season &&
+          f.round === migrated.round &&
+          (f.homeClubId === migrated.playerClubId || f.awayClubId === migrated.playerClubId)
+      );
+      const activeMatch =
+        storedMatch && curFx && storedMatch.fixtureId === curFx.id && !curFx.played ? storedMatch : null;
+      const savedTabRaw = loadActiveTabStorage();
+      const activeTab: NavTab =
+        savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
+      set({
+        game: migrated,
+        activeTab,
+        selectedPlayerId: null,
+        hasSavedGame: true,
+        savedSummary: extractSummaryFromGame(migrated),
+        activeMatch,
+      });
       return true;
     } catch {
       return false;
@@ -282,13 +423,22 @@ export const useGameStore = create<StoreState>((set, get) => ({
 
   importSaveJson: (jsonText) => {
     try {
-      const parsed = JSON.parse(jsonText) as GameState;
-      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId || !parsed.clubs[parsed.playerClubId]) {
+      const migrated = parseAndMigrateRaw(jsonText);
+      if (!migrated) {
         return { ok: false, error: '有効なセーブデータJSONではありません。' };
       }
-      const migrated = migrateGameState(parsed);
+      setExplicitTitleFlag(false);
+      saveActiveTabStorage('home');
+      saveActiveMatchStorage(null);
       persistGame(migrated);
-      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
+      set({
+        game: migrated,
+        activeTab: 'home',
+        selectedPlayerId: null,
+        hasSavedGame: true,
+        savedSummary: extractSummaryFromGame(migrated),
+        activeMatch: null,
+      });
       return { ok: true };
     } catch {
       return { ok: false, error: 'JSONの解析に失敗しました。' };
@@ -300,8 +450,19 @@ export const useGameStore = create<StoreState>((set, get) => ({
     return g ? JSON.stringify(g, null, 2) : '';
   },
 
-  returnToTitle: () =>
-    set({ game: null, activeTab: 'home', selectedPlayerId: null, hasSavedGame: checkHasSave(), activeMatch: null }),
+  returnToTitle: () => {
+    const cur = get().game;
+    if (cur) persistGame(cur);
+    const curMatch = get().activeMatch;
+    if (curMatch) saveActiveMatchStorage(curMatch);
+    setExplicitTitleFlag(true);
+    set({
+      game: null,
+      selectedPlayerId: null,
+      hasSavedGame: checkHasSave() || Boolean(cur),
+      savedSummary: cur ? extractSummaryFromGame(cur) : readSavedSummarySync(),
+    });
+  },
 
   updateTactics: (partial) => {
     const g = get().game;
@@ -944,29 +1105,52 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const g = get().game;
     if (!g || g.round > 22) return;
     const nextGame = autoSimulateRounds(g, rounds);
+    saveActiveTabStorage('home');
+    saveActiveMatchStorage(null);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home', activeMatch: null });
+    set({
+      game: nextGame,
+      activeTab: 'home',
+      activeMatch: null,
+      savedSummary: extractSummaryFromGame(nextGame),
+    });
   },
 
   clearAutoDigest: () => {
     const g = get().game;
     if (!g) return;
-    set({ game: { ...g, lastAutoDigest: null } });
+    const nextGame = { ...g, lastAutoDigest: null };
+    persistGame(nextGame);
+    set({ game: nextGame });
   },
 
   finishRoundWithMatch: (completedMatch) => {
     const g = get().game;
     if (!g) return;
     const nextGame = commitRoundResults(g, completedMatch);
+    saveActiveTabStorage('home');
+    saveActiveMatchStorage(null);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home', activeMatch: null });
+    set({
+      game: nextGame,
+      activeTab: 'home',
+      activeMatch: null,
+      savedSummary: extractSummaryFromGame(nextGame),
+    });
   },
 
   proceedToNextSeason: (promotedYouthIds) => {
     const g = get().game;
     if (!g) return;
     const nextGame = startNextSeason(g, promotedYouthIds);
+    saveActiveTabStorage('home');
+    saveActiveMatchStorage(null);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home', activeMatch: null });
+    set({
+      game: nextGame,
+      activeTab: 'home',
+      activeMatch: null,
+      savedSummary: extractSummaryFromGame(nextGame),
+    });
   },
 }));

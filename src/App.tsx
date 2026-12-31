@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Briefcase,
+  Check,
   Dumbbell,
   GraduationCap,
   Home,
@@ -11,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { type NavTab, useGameStore } from './store/gameStore';
+import { saveActiveMatchStorage } from './store/saveStorage';
 import { AcademyView } from './ui/AcademyView';
 import { ClubLogo } from './ui/ClubLogo';
 import { HomeView } from './ui/HomeView';
@@ -24,7 +26,21 @@ import { TrainingView } from './ui/TrainingView';
 import { TransferView } from './ui/TransferView';
 
 export const App: React.FC = () => {
-  const { game, activeTab, setActiveTab, returnToTitle } = useGameStore();
+  const { game, activeTab, setActiveTab, returnToTitle, hydrateFromBackup } = useGameStore();
+
+  useEffect(() => {
+    void hydrateFromBackup();
+    const flushMatch = () => {
+      const m = useGameStore.getState().activeMatch;
+      if (m) saveActiveMatchStorage(m);
+    };
+    window.addEventListener('pagehide', flushMatch);
+    window.addEventListener('beforeunload', flushMatch);
+    return () => {
+      window.removeEventListener('pagehide', flushMatch);
+      window.removeEventListener('beforeunload', flushMatch);
+    };
+  }, [hydrateFromBackup]);
 
   if (!game) {
     return <TitleScreen />;
@@ -97,14 +113,23 @@ export const App: React.FC = () => {
             })}
           </nav>
 
-          <button
-            onClick={returnToTitle}
-            title="タイトルへ戻る（自動セーブ済）"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">タイトル</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              title="操作のたびにブラウザへ自動保存され、リロードしてもそのまま復帰します"
+              className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300"
+            >
+              <Check className="w-3 h-3" />
+              自動保存
+            </span>
+            <button
+              onClick={returnToTitle}
+              title="タイトルへ戻る（進行状況は自動保存されます）"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">タイトル</span>
+            </button>
+          </div>
         </div>
       </header>
 

@@ -96,6 +96,7 @@ export const MatchView: React.FC = () => {
     if (!running) {
       if (matchRef.current && matchRef.current.minute > 0 && !matchRef.current.finished && pausedAtMsRef.current === null) {
         pausedAtMsRef.current = performance.now();
+        setActiveMatch(matchRef.current);
       }
       return;
     }
@@ -143,6 +144,9 @@ export const MatchView: React.FC = () => {
         enableHighlights: true,
         highlightSpeedMul: hlMul,
       });
+      if (m.finished || m.minute % 5 === 0 || m.activeHighlight?.outcome === 'goal') {
+        setActiveMatch(m);
+      }
       setTick((t) => t + 1);
       if (m.finished) {
         setRunning(false);
@@ -164,7 +168,7 @@ export const MatchView: React.FC = () => {
       cancelled = true;
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [running]);
+  }, [running, setActiveMatch]);
 
   if (!game || !fixture || !matchRef.current) {
     return (
@@ -214,6 +218,7 @@ export const MatchView: React.FC = () => {
       stepMatchMinute(M, { userSide, autoSubUser: autoSub, nowMs: 0, enableHighlights: false });
     }
     M.activeHighlight = null;
+    setActiveMatch(M);
     setTick((t) => t + 1);
   };
 
@@ -222,6 +227,7 @@ export const MatchView: React.FC = () => {
     if (executeSubstitution(M, userSide, subOutIdx, subInIdx, performance.now())) {
       setSubOutIdx(null);
       setSubInIdx(null);
+      setActiveMatch(M);
       setTick((t) => t + 1);
     }
   };

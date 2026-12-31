@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpCircle, Compass, GraduationCap, Sparkles, Star, Trash2, TrendingUp } from 'lucide-react';
+import { ArrowUpCircle, Compass, GraduationCap, Sparkles, Star, TrendingUp, UserMinus } from 'lucide-react';
 import { MAX_ACADEMY_MISSIONS, MAX_ACADEMY_PLAYERS } from '../engine/academy';
 import {
   GROWTH_TYPE_LABELS,
@@ -40,6 +40,7 @@ export const AcademyView: React.FC = () => {
   const [region, setRegion] = useState<Region>('ENG');
   const [style, setStyle] = useState<ScoutSearchStyle>('any');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmReleaseId, setConfirmReleaseId] = useState<string | null>(null);
 
   if (!game) return null;
   const club = game.clubs[game.playerClubId];
@@ -448,13 +449,34 @@ export const AcademyView: React.FC = () => {
                           <ArrowUpCircle className="w-3.5 h-3.5" />
                           トップ昇格
                         </button>
-                        <button
-                          onClick={() => releaseAcademyPlayer(p.id)}
-                          title="アカデミー退団"
-                          className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-500 hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmReleaseId === p.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => {
+                                releaseAcademyPlayer(p.id);
+                                setConfirmReleaseId(null);
+                                flash('ok', `${p.name} はアカデミーを退団しました。`);
+                              }}
+                              className="px-2 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-bold cursor-pointer"
+                            >
+                              退団確定
+                            </button>
+                            <button
+                              onClick={() => setConfirmReleaseId(null)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmReleaseId(p.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-rose-500/50 hover:text-rose-300 text-slate-400 font-semibold cursor-pointer transition"
+                          >
+                            <UserMinus className="w-3.5 h-3.5" />
+                            <span>退団</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

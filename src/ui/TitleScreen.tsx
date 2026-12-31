@@ -34,12 +34,13 @@ const PRESS_JP: Record<Tactics['press'], string> = {
 type TitleMode = 'D1' | 'D2' | 'CUSTOM';
 
 export const TitleScreen: React.FC = () => {
-  const { hasSavedGame, loadSavedCareer, startNewCareer, importSaveJson } = useGameStore();
+  const { hasSavedGame, savedSummary, loadSavedCareer, startNewCareer, importSaveJson } = useGameStore();
   const [mode, setMode] = useState<TitleMode>('D2');
   const [clubIdx, setClubIdx] = useState(0);
   const [customDiv, setCustomDiv] = useState<Division>('D2');
   const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D2'));
   const [importError, setImportError] = useState<string | null>(null);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -125,7 +126,8 @@ export const TitleScreen: React.FC = () => {
     }));
   };
 
-  const handleStart = () => {
+  const executeStart = () => {
+    setConfirmOverwrite(false);
     if (isCustom) {
       const cleaned: ClubMaster = {
         ...customClub,
@@ -136,6 +138,14 @@ export const TitleScreen: React.FC = () => {
     } else {
       startNewCareer(sel.id);
     }
+  };
+
+  const handleStart = () => {
+    if (hasSavedGame && !confirmOverwrite) {
+      setConfirmOverwrite(true);
+      return;
+    }
+    executeStart();
   };
 
   return (
@@ -150,15 +160,6 @@ export const TitleScreen: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {hasSavedGame && (
-              <button
-                onClick={() => loadSavedCareer()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer"
-              >
-                <Play className="w-3 h-3 fill-current" />
-                続き
-              </button>
-            )}
             <button
               onClick={() => fileRef.current?.click()}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-xs transition cursor-pointer"
@@ -169,6 +170,29 @@ export const TitleScreen: React.FC = () => {
             <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleFileImport} />
           </div>
         </div>
+
+        {/* 保存済みキャリアの再開バナー */}
+        {hasSavedGame && (
+          <div className="bg-emerald-500/12 border-2 border-emerald-400/60 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-lg">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-emerald-300 tracking-wide">保存済みのキャリアがあります</div>
+              <div className="text-sm sm:text-base font-black text-white truncate mt-0.5">
+                {savedSummary
+                  ? `${savedSummary.clubName}（${savedSummary.division}・Season ${savedSummary.season} ${
+                      savedSummary.round <= 22 ? `第${savedSummary.round}節` : 'オフシーズン'
+                    }）`
+                  : '前回の続きから再開できます'}
+              </div>
+            </div>
+            <button
+              onClick={() => loadSavedCareer()}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow shrink-0"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              続きから再開する
+            </button>
+          </div>
+        )}
 
         {importError && (
           <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">
@@ -481,20 +505,42 @@ export const TitleScreen: React.FC = () => {
             </div>
           )}
 
-          {/* 下部：就任ボタン */}
-          <button
-            onClick={handleStart}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow-lg"
-          >
-            {isCustom ? (
-              <>
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>「{sel.name.trim() || 'オリジナルFC'}」を創設して監督就任する →</span>
-              </>
-            ) : (
-              <span>このクラブで監督に就任する（{sel.name}） →</span>
-            )}
-          </button>
+          {/* 下部：就任ボタン（既存セーブがある場合は誤上書き防止の2段階確認） */}
+          {confirmOverwrite ? (
+            <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-400/50 space-y-2 text-xs">
+              <div className="font-bold text-amber-200 text-center">
+                保存済みのキャリア（{savedSummary ? `${savedSummary.clubName} S${savedSummary.season}` : '前回のデータ'}）を上書きして新しく始めますか？
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  onClick={() => setConfirmOverwrite(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold cursor-pointer"
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={executeStart}
+                  className="px-4 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-black cursor-pointer"
+                >
+                  上書きして新しく始める
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={handleStart}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow-lg"
+            >
+              {isCustom ? (
+                <>
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>「{sel.name.trim() || 'オリジナルFC'}」を創設して監督就任する →</span>
+                </>
+              ) : (
+                <span>このクラブで監督に就任する（{sel.name}） →</span>
+              )}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, ClipboardList, Dumbbell, GraduationCap, Info, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, Dumbbell, GraduationCap, Info, Sparkles, X } from 'lucide-react';
 import {
   GROWTH_TYPE_LABELS,
   INDIVIDUAL_FOCUS_LIST,
@@ -156,7 +156,7 @@ export const TrainingView: React.FC = () => {
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-bold cursor-pointer shrink-0"
                   title="師弟関係を解除"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" />
                   <span>解除</span>
                 </button>
               </div>
