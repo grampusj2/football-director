@@ -1,0 +1,928 @@
+import { REGION_CONFIG, REGION_UNLOCK_LV, formatMoney } from "../engine/constants";
+import { create } from 'zustand';
+import {
+  createInitialAcademySquad,
+  MAX_ACADEMY_MISSIONS,
+  MAX_ACADEMY_PLAYERS,
+} from '../engine/academy';
+import {
+  assignUniqueSquadNumber,
+  autoPickLineup,
+  estimateValueEurM,
+  estimateWageEurM,
+  nextId,
+} from '../engine/generator';
+import { sanitizeMentoringPairs } from '../engine/growth';
+import { normalizeSkills } from '../engine/skills';
+import { autoSimulateRounds, commitRoundResults, createNewGame, startNextSeason } from '../engine/season';
+import { generateTransferMarket, upgradeClubFacility } from '../engine/transfer';
+import type {
+  AcademyFocusType,
+  ClubFacilities,
+  FormationName,
+  GameState,
+  IndividualFocusId,
+  LiveMatchState,
+  Position,
+  Region,
+  ScoutSearchStyle,
+  Tactics,
+  TeamTrainingType,
+} from '../engine/types';
+
+const STORAGE_KEY = 'football_director_save_v1';
+
+export type NavTab = 'home' | 'squad' | 'roster' | 'training' | 'academy' | 'transfer' | 'league' | 'match';
+
+interface StoreState {
+  game: GameState | null;
+  activeTab: NavTab;
+  selectedPlayerId: string | null;
+  hasSavedGame: boolean;
+
+  setActiveTab: (tab: NavTab) => void;
+  setSelectedPlayerId: (id: string | null) => void;
+
+  startNewCareer: (clubId: string, customClub?: import('../engine/constants').ClubMaster) => void;
+  loadSavedCareer: () => boolean;
+  importSaveJson: (jsonText: string) => { ok: boolean; error?: string };
+  exportSaveJson: () => string;
+  returnToTitle: () => void;
+
+  // 戦術・編成
+  updateTactics: (partial: Partial<Tactics>) => void;
+  changeFormation: (formation: FormationName) => void;
+  applyTacticsPreset: (
+    preset: Omit<Tactics, 'lineupIds' | 'benchIds'>,
+    applyFormationAndLineup: boolean
+  ) => void;
+  autoSelectBestLineup: () => void;
+  swapSquadPlayers: (playerIdA: string, playerIdB: string) => void;
+
+  // 育成・練習
+  setWeeklyTraining: (t: TeamTrainingType) => void;
+  setPlayerFocus: (playerId: string, focus: IndividualFocusId) => void;
+  setPlayerConvert: (playerId: string, pos: Position | undefined) => void;
+  addMentoringPair: (mentorId: string, menteeId: string) => void;
+  removeMentoringPair: (pairId: string) => void;
+
+  // アカデミー（U-18）
+  setAcademyFocus: (focus: AcademyFocusType) => void;
+  dispatchAcademyScout: (region: Region, style: ScoutSearchStyle) => { ok: boolean; error?: string };
+  signAcademyProspect: (prospectId: string) => { ok: boolean; error?: string };
+  dismissAcademyProspect: (prospectId: string) => void;
+  promoteAcademyPlayer: (academyPlayerId: string) => { ok: boolean; error?: string };
+  releaseAcademyPlayer: (academyPlayerId: string) => void;
+  setAcademyPlayerFocus: (academyPlayerId: string, focus: IndividualFocusId) => void;
+  setAcademyPlayerConvert: (academyPlayerId: string, pos: Position | undefined) => void;
+
+  // 移籍・レンタル・経営・施設投資
+  scoutMarketCandidate: (candidateId: string) => { ok: boolean; error?: string };
+  buyMarketCandidate: (candidateId: string) => { ok: boolean; error?: string };
+  refreshTransferMarket: () => { ok: boolean; error?: string };
+  sendPlayerOnLoan: (playerId: string) => { ok: boolean; error?: string };
+  respondTransferOffer: (offerId: string, accept: boolean) => { ok: boolean; error?: string };
+  sellOwnPlayerQuick: (playerId: string) => { ok: boolean; error?: string };
+  upgradeFacility: (key: keyof ClubFacilities) => { ok: boolean; error?: string };
+
+  // 試合・高速オート進行
+  setAutoRotateOnSim: (enabled: boolean) => void;
+  runAutoSim: (rounds: number) => void;
+  clearAutoDigest: () => void;
+  finishRoundWithMatch: (completedMatch: LiveMatchState) => void;
+  proceedToNextSeason: (promotedYouthIds: string[]) => void;
+}
+
+function compactGameState(game: GameState, cpuHistCap = 4, newsCap = 30): GameState {
+  const players: GameState['players'] = {};
+  for (const [pid, p] of Object.entries(game.players)) {
+    players[pid] = {
+      ...p,
+      history:
+        p.clubId !== game.playerClubId && p.history.length > cpuHistCap
+          ? p.history.slice(-cpuHistCap)
+          : p.history,
+    };
+  }
+  return {
+    ...game,
+    players,
+    fixtures: (game.fixtures || []).filter((f) => f.season === game.season),
+    news: (game.news || []).slice(0, newsCap),
+  };
+}
+
+function persistGame(game: GameState | null): void {
+  if (!game) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(game));
+  } catch {
+    try {
+      const compacted = compactGameState(game, 4, 30);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
+    } catch (err) {
+      console.warn('セーブデータの保存に失敗しました（容量上限など）:', err);
+    }
+  }
+}
+
+function checkHasSave(): boolean {
+  try {
+    return Boolean(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function roundPlayerExp(exp: GameState['players'][string]['attributeExp']): GameState['players'][string]['attributeExp'] {
+  if (!exp) return exp;
+  const out = { ...exp };
+  for (const k of Object.keys(out) as (keyof typeof out)[]) {
+    if (typeof out[k] === 'number' && Number.isFinite(out[k])) {
+      out[k] = Math.round(out[k] * 10) / 10;
+    } else {
+      out[k] = 0;
+    }
+  }
+  return out;
+}
+
+/** v1セーブデータをv2構造へ安全マイグレーション（過去fixtures間引き・履歴上限・exp丸め・スキル移行・師弟浄化） */
+function migrateGameState(raw: GameState): GameState {
+  const sanitizedPlayers: GameState['players'] = {};
+  for (const [pid, p] of Object.entries(raw.players || {})) {
+    if (!p) continue;
+    const hist = Array.isArray(p.history) ? p.history : [];
+    sanitizedPlayers[pid] = {
+      ...p,
+      skills: normalizeSkills(p.skills),
+      attributeExp: roundPlayerExp(p.attributeExp),
+      seasonStartAttributes: p.seasonStartAttributes ?? { ...p.attributes },
+      seasonStartPa: p.seasonStartPa ?? p.potentialAbility,
+      history: p.clubId !== raw.playerClubId && hist.length > 8 ? hist.slice(-8) : hist,
+    };
+  }
+  const sanitizedClubs: GameState['clubs'] = {};
+  for (const [cid, c] of Object.entries(raw.clubs || {})) {
+    sanitizedClubs[cid] = {
+      ...c,
+      mentoringPairs: sanitizeMentoringPairs(c, sanitizedPlayers),
+    };
+  }
+  const club = sanitizedClubs[raw.playerClubId];
+  const validOffers = (raw.incomingOffers ?? []).filter((o) => {
+    const target = sanitizedPlayers[o.playerId];
+    return target && target.clubId === raw.playerClubId && !target.isLoanedOut;
+  });
+  const normPlayer = (p: GameState['players'][string]) => ({
+    ...p,
+    skills: normalizeSkills(p.skills),
+    attributeExp: roundPlayerExp(p.attributeExp),
+    seasonStartAttributes: p.seasonStartAttributes ?? { ...p.attributes },
+    seasonStartPa: p.seasonStartPa ?? p.potentialAbility,
+  });
+  const rawFixtures = Array.isArray(raw.fixtures) ? raw.fixtures : [];
+  const curSeasonFx = rawFixtures.filter((f) => f.season === raw.season);
+  return {
+    ...raw,
+    clubs: sanitizedClubs,
+    players: sanitizedPlayers,
+    fixtures: curSeasonFx.length > 0 ? curSeasonFx : rawFixtures,
+    news: (raw.news ?? []).slice(0, 80),
+    archives: raw.archives ?? [],
+    version: 2,
+    academyFocus: raw.academyFocus ?? 'balanced',
+    academyPlayers: (raw.academyPlayers ?? (club ? createInitialAcademySquad(club) : [])).map(normPlayer),
+    academyMissions: raw.academyMissions ?? [],
+    academyProspects: (raw.academyProspects ?? []).map((ap) => ({ ...ap, player: normPlayer(ap.player) })),
+    transferMarket: (
+      raw.transferMarket ??
+      (club ? generateTransferMarket(club.facilities.scoutLv, club.division) : [])
+    ).map((mc) => ({ ...mc, player: normPlayer(mc.player) })),
+    incomingOffers: validOffers,
+    autoRotateOnSim: raw.autoRotateOnSim ?? true,
+    lastAutoDigest: raw.lastAutoDigest ?? null,
+  };
+}
+
+export const useGameStore = create<StoreState>((set, get) => ({
+  game: null,
+  activeTab: 'home',
+  selectedPlayerId: null,
+  hasSavedGame: checkHasSave(),
+
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  setSelectedPlayerId: (id) => set({ selectedPlayerId: id }),
+
+  startNewCareer: (clubId, customClub) => {
+    const g = createNewGame(clubId, customClub);
+    persistGame(g);
+    set({ game: g, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+  },
+
+  loadSavedCareer: () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as GameState;
+      if (!parsed || !parsed.clubs || !parsed.players) return false;
+      const migrated = migrateGameState(parsed);
+      persistGame(migrated);
+      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  importSaveJson: (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText) as GameState;
+      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId) {
+        return { ok: false, error: '有効なセーブデータJSONではありません。' };
+      }
+      const migrated = migrateGameState(parsed);
+      persistGame(migrated);
+      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'JSONの解析に失敗しました。' };
+    }
+  },
+
+  exportSaveJson: () => {
+    const g = get().game;
+    return g ? JSON.stringify(g, null, 2) : '';
+  },
+
+  returnToTitle: () =>
+    set({ game: null, activeTab: 'home', selectedPlayerId: null, hasSavedGame: checkHasSave() }),
+
+  updateTactics: (partial) => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const nextGame = { ...g, clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, ...partial } } } };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  changeFormation: (formation) => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const squad = Object.values(g.players).filter((p) => p.clubId === club.id);
+    const { lineupIds, benchIds } = autoPickLineup(squad, formation);
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, formation, lineupIds, benchIds } } },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  applyTacticsPreset: (preset, applyFormationAndLineup) => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const squad = Object.values(g.players).filter((p) => p.clubId === club.id);
+    if (applyFormationAndLineup) {
+      const { lineupIds, benchIds } = autoPickLineup(squad, preset.formation);
+      const nextGame = {
+        ...g,
+        clubs: {
+          ...g.clubs,
+          [club.id]: { ...club, tactics: { ...preset, lineupIds, benchIds } },
+        },
+      };
+      persistGame(nextGame);
+      set({ game: nextGame });
+    } else {
+      const nextGame = {
+        ...g,
+        clubs: {
+          ...g.clubs,
+          [club.id]: {
+            ...club,
+            tactics: {
+              ...club.tactics,
+              attack: preset.attack,
+              route: preset.route,
+              line: preset.line,
+              press: preset.press,
+              build: preset.build,
+            },
+          },
+        },
+      };
+      persistGame(nextGame);
+      set({ game: nextGame });
+    }
+  },
+
+  autoSelectBestLineup: () => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const squad = Object.values(g.players).filter((p) => p.clubId === club.id);
+    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, lineupIds, benchIds } } },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  swapSquadPlayers: (idA, idB) => {
+    const g = get().game;
+    if (!g || idA === idB) return;
+    const pA = g.players[idA];
+    const pB = g.players[idB];
+    if (!pA || !pB) return;
+    const club = g.clubs[g.playerClubId];
+    if (pA.clubId !== club.id || pB.clubId !== club.id || pA.isLoanedOut || pB.isLoanedOut) return;
+    const lineup = [...club.tactics.lineupIds];
+    const bench = [...club.tactics.benchIds];
+
+    const posAInLine = lineup.indexOf(idA);
+    const posBInLine = lineup.indexOf(idB);
+    const posAInBench = bench.indexOf(idA);
+    const posBInBench = bench.indexOf(idB);
+
+    if (posAInLine >= 0 && posBInLine >= 0) [lineup[posAInLine], lineup[posBInLine]] = [lineup[posBInLine], lineup[posAInLine]];
+    else if (posAInLine >= 0 && posBInBench >= 0) { lineup[posAInLine] = idB; bench[posBInBench] = idA; }
+    else if (posBInLine >= 0 && posAInBench >= 0) { lineup[posBInLine] = idA; bench[posAInBench] = idB; }
+    else if (posAInLine >= 0 && posBInBench < 0) lineup[posAInLine] = idB;
+    else if (posBInLine >= 0 && posAInBench < 0) lineup[posBInLine] = idA;
+    else if (posAInBench >= 0 && posBInBench < 0) bench[posAInBench] = idB;
+    else if (posBInBench >= 0 && posAInBench < 0) bench[posBInBench] = idA;
+
+    const uniqLine = Array.from(new Set(lineup));
+    const lineSet = new Set(uniqLine);
+    const uniqBench = Array.from(new Set(bench.filter((id) => !lineSet.has(id))));
+
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, lineupIds: uniqLine, benchIds: uniqBench } } },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  setWeeklyTraining: (t) => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const nextGame = { ...g, clubs: { ...g.clubs, [club.id]: { ...club, weeklyTraining: t } } };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  setPlayerFocus: (playerId, focus) => {
+    const g = get().game;
+    if (!g || !g.players[playerId]) return;
+    const nextGame = { ...g, players: { ...g.players, [playerId]: { ...g.players[playerId], trainingFocus: focus } } };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  setPlayerConvert: (playerId, pos) => {
+    const g = get().game;
+    if (!g || !g.players[playerId]) return;
+    const p = g.players[playerId];
+    const nextGame = {
+      ...g,
+      players: { ...g.players, [playerId]: { ...p, convertTarget: pos, convertProgress: pos === p.convertTarget ? p.convertProgress : 0 } },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  addMentoringPair: (mentorId, menteeId) => {
+    const g = get().game;
+    if (!g) return;
+    if (!mentorId || !menteeId || mentorId === menteeId) return;
+    const club = g.clubs[g.playerClubId];
+    const validPairs = sanitizeMentoringPairs(club, g.players);
+    if (validPairs.length >= 3) return;
+    const mentor = g.players[mentorId];
+    const mentee = g.players[menteeId];
+    if (!mentor || !mentee) return;
+    if (mentor.clubId !== club.id || mentee.clubId !== club.id) return;
+    if (mentor.isLoanedOut || mentee.isLoanedOut) return;
+    if (validPairs.some((mp) => mp.mentorId === mentorId || mp.menteeId === menteeId)) return;
+    const nextGame = {
+      ...g,
+      clubs: {
+        ...g.clubs,
+        [club.id]: {
+          ...club,
+          mentoringPairs: [...validPairs, { id: nextId('mp'), mentorId, menteeId }],
+        },
+      },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  removeMentoringPair: (pairId) => {
+    const g = get().game;
+    if (!g) return;
+    const club = g.clubs[g.playerClubId];
+    const filtered = sanitizeMentoringPairs(
+      { ...club, mentoringPairs: club.mentoringPairs.filter((mp) => mp.id !== pairId) },
+      g.players
+    );
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, mentoringPairs: filtered } },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  // ---------- アカデミー ----------
+  setAcademyFocus: (focus) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = { ...g, academyFocus: focus };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  dispatchAcademyScout: (region, style) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (g.academyMissions.length >= MAX_ACADEMY_MISSIONS) {
+      return { ok: false, error: `同時派遣は最大${MAX_ACADEMY_MISSIONS}枠までです。` };
+    }
+    const club = g.clubs[g.playerClubId];
+    if (REGION_UNLOCK_LV[region] > club.facilities.scoutLv) {
+      return {
+        ok: false,
+        error: `${REGION_CONFIG[region].name}の調査にはスカウト網 Lv.${REGION_UNLOCK_LV[region]} が必要です。`,
+      };
+    }
+    const cost = REGION_CONFIG[region].scoutCostEurM;
+    if (club.budgetEurM < cost) return { ok: false, error: `スカウト派遣費（${formatMoney(cost)}）が不足しています。` };
+
+    const nextClub = { ...club, budgetEurM: Math.round((club.budgetEurM - cost) * 10) / 10 };
+    const mission = {
+      id: nextId('am'),
+      region,
+      style,
+      weeksLeft: club.facilities.scoutLv >= 4 ? 1 : 2,
+    };
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      academyMissions: [...g.academyMissions, mission],
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  signAcademyProspect: (prospectId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (g.academyPlayers.length >= MAX_ACADEMY_PLAYERS) {
+      return { ok: false, error: `アカデミー定員（${MAX_ACADEMY_PLAYERS}名）がいっぱいです。昇格または整理してください。` };
+    }
+    const target = g.academyProspects.find((p) => p.id === prospectId);
+    if (!target) return { ok: false, error: '候補が見つかりません。' };
+
+    const nextGame: GameState = {
+      ...g,
+      academyPlayers: [structuredClone(target.player), ...g.academyPlayers],
+      academyProspects: g.academyProspects.filter((p) => p.id !== prospectId),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'academy' as const,
+          title: `🎓 アカデミー入団：${target.player.name}（${target.player.mainPosition}・${target.player.age}歳）`,
+          detail: `U-18アカデミーへ加入しました。個別ロールやコンバートを設定してトップ昇格を目指しましょう。`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  dismissAcademyProspect: (prospectId) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = { ...g, academyProspects: g.academyProspects.filter((p) => p.id !== prospectId) };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  promoteAcademyPlayer: (academyPlayerId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const target = g.academyPlayers.find((p) => p.id === academyPlayerId);
+    if (!target) return { ok: false, error: '対象の選手が見つかりません。' };
+    const clubPlayers = Object.values(g.players).filter((p) => p.clubId === g.playerClubId);
+    if (clubPlayers.length >= 40) {
+      return { ok: false, error: 'トップチーム登録上限（40名）に達しています。整理してから昇格させてください。' };
+    }
+    const promoted = structuredClone(target);
+    promoted.isAcademy = false;
+    promoted.scoutReveal = 3;
+    promoted.clubId = g.playerClubId;
+    promoted.isHomegrown = true;
+    promoted.isLoanedOut = false;
+    promoted.number = assignUniqueSquadNumber(clubPlayers, promoted.number);
+    promoted.wageAnnualEurM = estimateWageEurM(promoted);
+    promoted.contractYearsLeft = 4;
+    promoted.seasonStartAttributes = { ...promoted.attributes };
+    promoted.seasonStartPa = promoted.potentialAbility;
+    promoted.seasonApps = 0;
+    promoted.seasonGoals = 0;
+    promoted.seasonAssists = 0;
+    promoted.seasonRatingSum = 0;
+
+    const nextGame: GameState = {
+      ...g,
+      players: { ...g.players, [promoted.id]: promoted },
+      academyPlayers: g.academyPlayers.filter((p) => p.id !== academyPlayerId),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'youth' as const,
+          title: `🌟 トップ昇格：${promoted.name}（#${promoted.number} ${promoted.mainPosition}・${promoted.age}歳 / 総合${Math.round(promoted.ovr)}）`,
+          detail: `アカデミーからトップチームへ昇格しました（ホームグロウン枠対象）！`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  releaseAcademyPlayer: (academyPlayerId) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = { ...g, academyPlayers: g.academyPlayers.filter((p) => p.id !== academyPlayerId) };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  setAcademyPlayerFocus: (academyPlayerId, focus) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = {
+      ...g,
+      academyPlayers: g.academyPlayers.map((p) =>
+        p.id === academyPlayerId ? { ...p, trainingFocus: focus } : p
+      ),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  setAcademyPlayerConvert: (academyPlayerId, pos) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = {
+      ...g,
+      academyPlayers: g.academyPlayers.map((p) =>
+        p.id === academyPlayerId
+          ? { ...p, convertTarget: pos, convertProgress: pos === p.convertTarget ? p.convertProgress : 0 }
+          : p
+      ),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  // ---------- 移籍・レンタル・経営 ----------
+  scoutMarketCandidate: (candidateId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const target = g.transferMarket.find((c) => c.id === candidateId);
+    if (!target) return { ok: false, error: '対象の候補が見つかりません。' };
+    if (target.scoutLevel >= 3) return { ok: false, error: 'すでに精密調査済み（最高Lv.3）です。' };
+    const club = g.clubs[g.playerClubId];
+    if (club.budgetEurM < 0.3) return { ok: false, error: `調査費（${formatMoney(0.3)}）が不足しています。` };
+    const nextMarket = g.transferMarket.map((c) =>
+      c.id === candidateId ? { ...c, scoutLevel: Math.min(3, c.scoutLevel + 1) as 0 | 1 | 2 | 3 } : c
+    );
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: Math.round((club.budgetEurM - 0.3) * 10) / 10 } },
+      transferMarket: nextMarket,
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  buyMarketCandidate: (candidateId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const cand = g.transferMarket.find((c) => c.id === candidateId);
+    if (!cand) return { ok: false, error: '選手が見つかりません。' };
+    const club = g.clubs[g.playerClubId];
+    if (club.budgetEurM < cand.askingEurM) {
+      return { ok: false, error: `予算が不足しています（必要: ${formatMoney(cand.askingEurM)}）。` };
+    }
+
+    const clubPlayers = Object.values(g.players).filter((p) => p.clubId === club.id);
+    if (clubPlayers.length >= 40) {
+      return { ok: false, error: 'トップチーム登録上限（40名）に達しています。整理してから獲得してください。' };
+    }
+    const signed = structuredClone(cand.player);
+    signed.clubId = club.id;
+    signed.isLoanedOut = false;
+    signed.number = assignUniqueSquadNumber(clubPlayers, 26);
+    signed.seasonStartAttributes = { ...signed.attributes };
+    signed.seasonStartPa = signed.potentialAbility;
+    signed.seasonApps = 0;
+    signed.seasonGoals = 0;
+    signed.seasonAssists = 0;
+    signed.seasonRatingSum = 0;
+    signed.contractYearsLeft = 4;
+
+    const nextClub = { ...club, budgetEurM: Math.round((club.budgetEurM - cand.askingEurM) * 10) / 10 };
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      players: { ...g.players, [signed.id]: signed },
+      transferMarket: g.transferMarket.filter((c) => c.id !== candidateId),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'transfer' as const,
+          title: `🤝 完全移籍獲得：${signed.name}（#${signed.number} / ${formatMoney(cand.askingEurM)}）`,
+          detail: `${signed.mainPosition}・${signed.age}歳・総合${Math.round(signed.ovr)} が新加入しました！`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  refreshTransferMarket: () => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const club = g.clubs[g.playerClubId];
+    if (club.budgetEurM < 0.8) {
+      return { ok: false, error: `市場更新費（${formatMoney(0.8)}）が不足しています。` };
+    }
+    const nextGame = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: Math.round((club.budgetEurM - 0.8) * 10) / 10 } },
+      transferMarket: generateTransferMarket(club.facilities.scoutLv, club.division),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  sendPlayerOnLoan: (playerId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const p = g.players[playerId];
+    if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '選手が見つかりません。' };
+    if (p.age > 23) return { ok: false, error: 'レンタル武者修行は23歳以下の若手が対象です。' };
+    if (p.isLoanedOut) return { ok: false, error: 'すでにレンタル中です。' };
+
+    const activeSquad = Object.values(g.players).filter((x) => x.clubId === g.playerClubId && !x.isLoanedOut);
+    if (activeSquad.length <= 16) return { ok: false, error: 'トップ登録人数が16名以下になるため放出できません。' };
+    if (p.mainPosition === 'GK' && activeSquad.filter((x) => x.mainPosition === 'GK').length <= 1) {
+      return { ok: false, error: '最後のGKはレンタルに出せません（先にGKを獲得・昇格してください）。' };
+    }
+
+    const updated = { ...p, isLoanedOut: true, loanClubName: '提携下部クラブ', loanApps: 0, loanGoals: 0, loanRatingSum: 0 };
+    const nextPlayers = { ...g.players, [p.id]: updated };
+    const club = g.clubs[g.playerClubId];
+    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
+    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+
+    const nextClub = {
+      ...club,
+      tactics: { ...club.tactics, lineupIds, benchIds },
+      mentoringPairs: sanitizeMentoringPairs(club, nextPlayers),
+    };
+    const nextGame: GameState = {
+      ...g,
+      players: nextPlayers,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      incomingOffers: g.incomingOffers.filter((o) => o.playerId !== p.id),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'transfer' as const,
+          title: `✈️ 武者修行へ出発：${p.name}（1シーズン期限付き移籍）`,
+          detail: `実戦経験を積んで急成長させ、シーズン終了後にトップへ呼び戻します。`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  respondTransferOffer: (offerId, accept) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const offer = g.incomingOffers.find((o) => o.id === offerId);
+    if (!offer) return { ok: false, error: 'オファーが見つかりません。' };
+    const remainingOffers = g.incomingOffers.filter((o) => o.id !== offerId);
+
+    if (!accept) {
+      const nextGame = { ...g, incomingOffers: remainingOffers };
+      persistGame(nextGame);
+      set({ game: nextGame });
+      return { ok: true };
+    }
+
+    const p = g.players[offer.playerId];
+    if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '対象の選手が見つかりません。' };
+    const club = g.clubs[g.playerClubId];
+    const activeSquad = Object.values(g.players).filter((x) => x.clubId === club.id && !x.isLoanedOut);
+    if (activeSquad.length <= 16) {
+      return { ok: false, error: 'トップ登録が16名以下になるため売却できません。' };
+    }
+    if (p.mainPosition === 'GK' && activeSquad.filter((x) => x.mainPosition === 'GK').length <= 1) {
+      return { ok: false, error: '最後のGKは売却できません（先にGKを獲得・昇格してください）。' };
+    }
+    const buyerPlayers = Object.values(g.players).filter((x) => x.clubId === offer.fromClubId);
+    const soldPlayer = {
+      ...p,
+      clubId: offer.fromClubId,
+      isLoanedOut: false,
+      number: assignUniqueSquadNumber(buyerPlayers, p.number),
+    };
+    const nextPlayers = { ...g.players, [p.id]: soldPlayer };
+    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
+    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+
+    const nextClub = {
+      ...club,
+      budgetEurM: Math.round((club.budgetEurM + offer.offerEurM) * 10) / 10,
+      tactics: { ...club.tactics, lineupIds, benchIds },
+      mentoringPairs: sanitizeMentoringPairs(club, nextPlayers),
+    };
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      players: nextPlayers,
+      incomingOffers: remainingOffers.filter((o) => o.playerId !== p.id),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'transfer' as const,
+          title: `移籍成立：${p.name} → ${offer.fromClubName}（+${formatMoney(offer.offerEurM)}）`,
+          detail: `移籍金 ${formatMoney(offer.offerEurM)} を獲得しました！施設投資や次世代補強に活用できます。`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  sellOwnPlayerQuick: (playerId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const p = g.players[playerId];
+    if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '選手が見つかりません。' };
+    const activeSquad = Object.values(g.players).filter((x) => x.clubId === g.playerClubId && !x.isLoanedOut);
+    if (activeSquad.length <= 16) return { ok: false, error: '登録人数が16名以下になるため売却できません。' };
+    if (p.mainPosition === 'GK' && activeSquad.filter((x) => x.mainPosition === 'GK').length <= 1) {
+      return { ok: false, error: '最後のGKは売却できません（先にGKを獲得・昇格してください）。' };
+    }
+
+    const fee = Math.max(0.4, Math.round(estimateValueEurM(p) * 0.85 * 10) / 10);
+    const nextPlayers = { ...g.players };
+    delete nextPlayers[p.id];
+    const club = g.clubs[g.playerClubId];
+    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
+    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+
+    const nextClub = {
+      ...club,
+      budgetEurM: Math.round((club.budgetEurM + fee) * 10) / 10,
+      tactics: { ...club.tactics, lineupIds, benchIds },
+      mentoringPairs: sanitizeMentoringPairs(club, nextPlayers),
+    };
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      players: nextPlayers,
+      incomingOffers: g.incomingOffers.filter((o) => o.playerId !== p.id),
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'transfer' as const,
+          title: `移籍放出：${p.name}（+${formatMoney(fee)}）`,
+          detail: `移籍市場へ売却し、${formatMoney(fee)} の強化資金を得ました。`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  upgradeFacility: (key) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const club = structuredClone(g.clubs[g.playerClubId]);
+    const res = upgradeClubFacility(club, key);
+    if (!res.ok) return { ok: false, error: res.error };
+
+    const labels: Record<keyof ClubFacilities, string> = {
+      trainingLv: '練習施設',
+      youthLv: 'アカデミー施設',
+      scoutLv: 'スカウト網',
+      stadiumLv: 'スタジアム・商業施設',
+    };
+    const nextMarket =
+      key === 'scoutLv'
+        ? generateTransferMarket(club.facilities.scoutLv, club.division)
+        : g.transferMarket;
+
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: club },
+      transferMarket: nextMarket,
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'season' as const,
+          title: `🏗️ 施設強化完了：${labels[key]} Lv.${club.facilities[key]}`,
+          detail: `${formatMoney(res.cost)} を投資しました。育成・発掘・経営の基盤が強化されました！`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true };
+  },
+
+  // ---------- 試合・オート進行 ----------
+  setAutoRotateOnSim: (enabled) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = { ...g, autoRotateOnSim: enabled };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  runAutoSim: (rounds) => {
+    const g = get().game;
+    if (!g || g.round > 22) return;
+    const nextGame = autoSimulateRounds(g, rounds);
+    persistGame(nextGame);
+    set({ game: nextGame, activeTab: 'home' });
+  },
+
+  clearAutoDigest: () => {
+    const g = get().game;
+    if (!g) return;
+    set({ game: { ...g, lastAutoDigest: null } });
+  },
+
+  finishRoundWithMatch: (completedMatch) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = commitRoundResults(g, completedMatch);
+    persistGame(nextGame);
+    set({ game: nextGame, activeTab: 'home' });
+  },
+
+  proceedToNextSeason: (promotedYouthIds) => {
+    const g = get().game;
+    if (!g) return;
+    const nextGame = startNextSeason(g, promotedYouthIds);
+    persistGame(nextGame);
+    set({ game: nextGame, activeTab: 'home' });
+  },
+}));
