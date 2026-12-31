@@ -2,7 +2,7 @@
 import { FORMATION_COORDS, FORMATIONS, MATCH_PARAMS } from './constants';
 import { autoPickLineup, clamp, getAptitudeMultiplier, pick } from './generator';
 import { buildHighlightClip, type HighlightPattern } from './highlight';
-import { getSkillLevel, sumSkillPower } from './skills';
+import { getSkillLevel, getSkillPower, toPlusSkill } from './skills';
 import type {
   BallPlayStep,
   Club,
@@ -20,6 +20,10 @@ import type {
 
 function sigmoid(x: number): number {
   return 1 / (1 + Math.exp(-x));
+}
+
+function softCap(v: number, knee = 5.5, max = 9.0): number {
+  return v <= knee ? v : Math.min(max, knee + (v - knee) * 0.45);
 }
 
 export function formatMatchMinute(minute: number): string {
@@ -52,6 +56,15 @@ export function calcTacticModifier(
     mid -= 1.8;
     if (oppTac.line === 'high') att += 2.6;
     if (oppTac.line === 'low') att -= 1.0;
+  }
+
+  if (myTac.build === 'short') {
+    mid += 0.9;
+    if (oppTac.press === 'high') def -= 0.7;
+  } else if (myTac.build === 'direct') {
+    att += 0.9;
+    mid -= 0.7;
+    if (oppTac.press === 'high') att += 0.6;
   }
 
   if (myTac.press === 'high') {
@@ -92,67 +105,137 @@ export function calcTeamLineRatings(
   xi: MatchPlayerState[],
   myTac: Tactics,
   oppTac: Tactics,
-  mentality: LiveMentality = 'balanced'
+  mentality: LiveMentality = 'balanced',
+  isHome = true,
+  minute = 45,
+  goalDiff = 0
 ): { att: number; mid: number; def: number; gk: number; stamDrain: number } {
   let attS = 0, attN = 0;
   let midS = 0, midN = 0;
   let defS = 0, defN = 0;
   let gkVal = 70;
-  const leaderBoost = xi.some((p) => p.skills.includes('リーダーシップ')) ? 0.65 : 0;
-  const teamPlayerBoost = Math.min(0.6, xi.filter((p) => p.skills.includes('チームプレイヤー')).length * 0.25);
-  const symbolBoost = xi.some((p) => p.skills.includes('クラブの象徴')) ? 0.35 : 0;
+  let attSk = 0;
+  let midSk = 0;
+  let defSk = 0;
+  let gkSk = 0;
+
+  const leaderBoost = xi.some((p) => p.skills.includes('リーダーシップ')) ? 0.32 : 0;
+  const teamPlayerBoost = Math.min(0.36, xi.filter((p) => p.skills.includes('チームプレイヤー')).length * 0.14);
+  const symbolBoost = xi.some((p) => p.skills.includes('クラブの象徴')) ? (isHome ? 0.30 : 0.08) : 0;
   const teamBaseBoost = leaderBoost + teamPlayerBoost + symbolBoost;
 
+  const isClutch = minute >= 70 && Math.abs(goalDiff) <= 1;
+
   for (const p of xi) {
-    const stamMul = p.staminaNow >= 60 ? 1.0 : 0.76 + (p.staminaNow / 60) * 0.24;
+    const stamMul = p.staminaNow >= 72 ? 1.0 : 0.78 + (p.staminaNow / 72) * 0.22;
     const eff = (p.ovr + teamBaseBoost) * stamMul * p.subBonus;
+    const pw = (base: string) => getSkillPower(p.skills, base);
+
     if (p.slotPos === 'GK') {
-      const gkSkillBoost =
-        getSkillLevel(p.skills, '守護神') * 0.55 +
-        getSkillLevel(p.skills, '1v1接近戦') * 0.45 +
-        getSkillLevel(p.skills, 'クロス対応') * 0.45;
-      gkVal = eff + gkSkillBoost;
+      gkVal = eff;
+      gkSk += pw('守護神') * 2.1 + pw('1v1接近戦') * 1.9 + pw('クロス対応') * 1.9;
+      const far = pw('遠方スロー');
+      if (far) {
+        gkSk += far * 0.8;
+        attSk += far * 0.65;
+        midSk += far * 0.5;
+      }
     } else if (p.slotPos === 'CB' || p.slotPos === 'SB' || p.slotPos === 'WB') {
-      const dBoost =
-        getSkillLevel(p.skills, '予測') * 0.45 +
-        getSkillLevel(p.skills, 'パスカット') * 0.4 +
-        getSkillLevel(p.skills, 'ブロック') * 0.4 +
-        getSkillLevel(p.skills, '空中要塞') * 0.4 +
-        getSkillLevel(p.skills, 'ブルーザー') * 0.35;
-      defS += eff + dBoost;
+      defS += eff;
       defN++;
+      defSk +=
+        pw('予測') * 1.65 +
+        pw('パスカット') * 1.25 +
+        pw('ブロック') * 1.65 +
+        pw('空中要塞') * 1.75 +
+        pw('ブルーザー') * 1.60 +
+        pw('容赦なし') * 0.90;
+      midSk +=
+        pw('予測') * 0.40 +
+        pw('パスカット') * 0.80 +
+        pw('ブルーザー') * 0.35 +
+        pw('ロブの達人') * 0.65 +
+        pw('大胆なパス') * 0.30 +
+        pw('容赦なし') * 0.65;
+      attSk += pw('大胆なパス') * 0.60 + pw('ロブの達人') * 0.45;
+      if (myTac.press === 'high') {
+        const rel = pw('容赦なし');
+        midSk += rel * 0.25;
+        defSk += rel * 0.25;
+      }
     } else if (p.slotPos === 'DMF' || p.slotPos === 'CMF' || p.slotPos === 'SM' || p.slotPos === 'OMF') {
-      const mBoost =
-        getSkillLevel(p.skills, 'ティキタカ') * 0.45 +
-        getSkillLevel(p.skills, '鋭いパス') * 0.4 +
-        getSkillLevel(p.skills, 'ロブの達人') * 0.35 +
-        getSkillLevel(p.skills, 'シールド') * 0.4 +
-        getSkillLevel(p.skills, 'パスカット') * 0.35 +
-        getSkillLevel(p.skills, '容赦なし') * 0.35 +
-        getSkillLevel(p.skills, '独創') * 0.4;
-      midS += eff + mBoost;
+      midS += eff;
       midN++;
+      const rel = pw('容赦なし');
+      midSk +=
+        pw('鋭いパス') * 0.65 +
+        pw('ティキタカ') * 1.05 +
+        pw('ロブの達人') * 0.75 +
+        pw('大胆なパス') * 0.40 +
+        pw('独創') * 0.60 +
+        pw('シールド') * 0.95 +
+        rel * 0.80 +
+        pw('パスカット') * 0.85 +
+        (pw('予測') + pw('ブルーザー') + pw('ブロック') + pw('空中要塞')) * 0.35 +
+        (pw('テクニカル') + pw('迅速') + pw('トラッパー')) * 0.45;
+      attSk +=
+        pw('鋭いパス') * 0.55 +
+        pw('ティキタカ') * 0.30 +
+        pw('ロブの達人') * 0.45 +
+        pw('大胆なパス') * 0.70 +
+        pw('独創') * 0.60 +
+        pw('シールド') * 0.35 +
+        (pw('テクニカル') + pw('迅速') + pw('トラッパー')) * 0.65 +
+        (pw('高精度') + pw('パワーシュート') + pw('精密ヘディング') + pw('セッター') + pw('ゲームチェンジャー')) * 0.55;
+      defSk +=
+        rel * 0.70 +
+        pw('パスカット') * 0.80 +
+        (pw('予測') + pw('ブルーザー') + pw('ブロック') + pw('空中要塞')) * 1.0;
+      if (myTac.press === 'high' && rel) {
+        midSk += rel * 0.35;
+        defSk += rel * 0.30;
+      }
+      if (isClutch) {
+        attSk += pw('ゲームチェンジャー') * 0.55;
+      }
     } else {
-      const aBoost =
-        getSkillLevel(p.skills, 'テクニカル') * 0.45 +
-        getSkillLevel(p.skills, '迅速') * 0.45 +
-        getSkillLevel(p.skills, 'トラッパー') * 0.4 +
-        getSkillLevel(p.skills, '独創') * 0.35 +
-        getSkillLevel(p.skills, '高精度') * 0.35;
-      attS += eff + aBoost;
+      attS += eff;
       attN++;
+      const rel = pw('容赦なし');
+      attSk +=
+        pw('高精度') * 0.65 +
+        pw('パワーシュート') * 0.70 +
+        pw('精密ヘディング') * 0.70 +
+        pw('セッター') * 0.65 +
+        pw('ゲームチェンジャー') * 0.60 +
+        pw('テクニカル') * 0.70 +
+        pw('迅速') * 0.75 +
+        pw('トラッパー') * 0.70 +
+        pw('大胆なパス') * 0.65 +
+        (pw('独創') + pw('鋭いパス') + pw('ティキタカ') + pw('シールド') + rel) * 0.50;
+      midSk +=
+        pw('セッター') * 0.25 +
+        pw('テクニカル') * 0.40 +
+        pw('迅速') * 0.25 +
+        pw('トラッパー') * 0.35 +
+        pw('大胆なパス') * 0.40 +
+        (pw('独創') + pw('鋭いパス') + pw('ティキタカ') + pw('シールド') + rel) * 0.40;
+      if (isClutch) {
+        attSk += pw('ゲームチェンジャー') * 0.95;
+      }
+      if (myTac.press === 'high' && rel) {
+        midSk += rel * 0.30;
+        defSk += rel * 0.25;
+      }
     }
   }
 
-  const relentlessPower = Math.min(4, sumSkillPower(xi, '容赦なし'));
-  const pressSynergy = myTac.press === 'high' ? relentlessPower * 0.25 : relentlessPower * 0.1;
-
   const tacMod = calcTacticModifier(myTac, oppTac, mentality);
   return {
-    att: (attN ? attS / attN : 70) + tacMod.att,
-    mid: (midN ? midS / midN : 70) + tacMod.mid + pressSynergy,
-    def: (defN ? defS / defN : 70) + tacMod.def + pressSynergy * 0.6,
-    gk: gkVal,
+    att: (attN ? attS / attN : 70) + tacMod.att + softCap(attSk, 5.5, 9.0),
+    mid: (midN ? midS / midN : 70) + tacMod.mid + softCap(midSk, 5.5, 9.0),
+    def: (defN ? defS / defN : 70) + tacMod.def + softCap(defSk, 5.5, 9.0),
+    gk: gkVal + softCap(gkSk, 6.0, 9.5),
     stamDrain: tacMod.stamDrain,
   };
 }
@@ -372,7 +455,7 @@ export function executeSubstitution(
   const nextApt = getAptitudeMultiplier(aptTarget, outP.slotPos);
   inP.ovr = Math.round(inP.ovr * (nextApt / Math.max(0.01, prevApt)) * 10) / 10;
   inP.slotPos = outP.slotPos;
-  inP.subBonus = match.minute >= 55 && inP.skills.includes('スーパーサブ') ? 1.07 : 1.0;
+  inP.subBonus = match.minute >= 55 && inP.skills.includes('スーパーサブ') ? 1.11 : 1.0;
 
   subOutArr.push(outP);
   xi[outIdx] = inP;
@@ -380,11 +463,11 @@ export function executeSubstitution(
   else match.aSubsLeft--;
 
   const clubName = side === 'home' ? match.homeName : match.awayName;
-  const text = `[${clubName}] 選手交代：${outP.name} → ${inP.name}${inP.subBonus > 1 ? '（⚡スーパーサブ発動！）' : ''}`;
+  const text = `[${clubName}] 選手交代：${outP.name} → ${inP.name}${inP.subBonus > 1 ? '（スーパーサブ発動）' : ''}`;
   pushLog(match, 'sub', text, side);
   if (nowMs > 0) {
     match.lastBanner = {
-      text: `🔄 交代 ${inP.name} IN`,
+      text: `SUB ${inP.name} IN`,
       sub: `${clubName}（OUT: ${outP.name}）`,
       tone: 'sub',
       color: side === 'home' ? match.homeColor : match.awayColor,
@@ -450,6 +533,32 @@ function findPlayerIdx(
   return fallback.length ? pick(fallback) : Math.min(0, Math.max(0, xi.length - 1));
 }
 
+function findPlayerIdxWeighted(
+  xi: MatchPlayerState[],
+  positions: Position[],
+  prefSkills: string[],
+  excludeIdx?: number
+): number {
+  const cands: { idx: number; w: number }[] = [];
+  for (let i = 0; i < xi.length; i++) {
+    if (i === excludeIdx) continue;
+    if (!positions.includes(xi[i].slotPos)) continue;
+    let w = 1.0;
+    for (const sk of prefSkills) {
+      w += 0.35 * getSkillPower(xi[i].skills, sk);
+    }
+    cands.push({ idx: i, w });
+  }
+  if (cands.length === 0) return findPlayerIdx(xi, positions, excludeIdx);
+  const total = cands.reduce((s, c) => s + c.w, 0);
+  let r = Math.random() * total;
+  for (const c of cands) {
+    r -= c.w;
+    if (r <= 0) return c.idx;
+  }
+  return cands[cands.length - 1].idx;
+}
+
 /** 1分間のティックを進行（連続パスシーケンス＋2D座標更新＋臨場感実況ログ） */
 export function stepMatchMinute(
   M: LiveMatchState,
@@ -483,21 +592,23 @@ export function stepMatchMinute(
 
   const hMent = M.hMentality ?? 'balanced';
   const aMent = M.aMentality ?? 'balanced';
-  const hR = calcTeamLineRatings(M.hXI, M.hTac, M.aTac, hMent);
-  const aR = calcTeamLineRatings(M.aXI, M.aTac, M.hTac, aMent);
+  const hR = calcTeamLineRatings(M.hXI, M.hTac, M.aTac, hMent, true, M.minute, M.hGoals - M.aGoals);
+  const aR = calcTeamLineRatings(M.aXI, M.aTac, M.hTac, aMent, false, M.minute, M.aGoals - M.hGoals);
 
-  // 毎分の出場時間・スタミナ消費（容赦なし：通常/金＋で軽減）
+  // 毎分の出場時間・スタミナ消費（容赦なし／鉄人で軽減）
   for (const p of M.hXI) {
     p.minutesPlayed++;
     const relLv = getSkillLevel(p.skills, '容赦なし');
-    const save = relLv === 2 ? 0.72 : relLv === 1 ? 0.84 : 1.0;
+    const ironSave = p.skills.includes('鉄人') ? 0.90 : 1.0;
+    const save = (relLv === 2 ? 0.58 : relLv === 1 ? 0.78 : 1.0) * ironSave;
     const drain = (0.38 + (100 - p.attributes.stamina) * 0.0055) * hR.stamDrain * save;
     p.staminaNow = Math.max(8, p.staminaNow - (p.slotPos === 'GK' ? drain * 0.25 : drain));
   }
   for (const p of M.aXI) {
     p.minutesPlayed++;
     const relLv = getSkillLevel(p.skills, '容赦なし');
-    const save = relLv === 2 ? 0.72 : relLv === 1 ? 0.84 : 1.0;
+    const ironSave = p.skills.includes('鉄人') ? 0.90 : 1.0;
+    const save = (relLv === 2 ? 0.58 : relLv === 1 ? 0.78 : 1.0) * ironSave;
     const drain = (0.38 + (100 - p.attributes.stamina) * 0.0055) * aR.stamDrain * save;
     p.staminaNow = Math.max(8, p.staminaNow - (p.slotPos === 'GK' ? drain * 0.25 : drain));
   }
@@ -549,10 +660,28 @@ export function stepMatchMinute(
   const goalX = isHome ? 99.5 : 0.5;
   const boxX = isHome ? 88 : 12;
 
-  const shooterIdx = findPlayerIdx(atkXI, ['CF', 'WG', 'OMF', 'SM']);
-  const assisterIdx = findPlayerIdx(atkXI, ['OMF', 'WG', 'SM', 'CMF', 'SB', 'WB', 'DMF'], shooterIdx);
-  const builderIdx = findPlayerIdx(atkXI, ['CB', 'DMF', 'SB', 'CMF'], assisterIdx);
-  const defenderIdx = findPlayerIdx(defXI, ['CB', 'DMF', 'SB', 'WB']);
+  const shooterIdx = findPlayerIdxWeighted(
+    atkXI,
+    ['CF', 'WG', 'OMF', 'SM'],
+    ['高精度', 'パワーシュート', '精密ヘディング', 'セッター', 'ゲームチェンジャー', '迅速', 'トラッパー', 'テクニカル']
+  );
+  const assisterIdx = findPlayerIdxWeighted(
+    atkXI,
+    ['OMF', 'WG', 'SM', 'CMF', 'SB', 'WB', 'DMF'],
+    ['鋭いパス', 'ティキタカ', '大胆なパス', '独創', 'セッター', 'テクニカル'],
+    shooterIdx
+  );
+  const builderIdx = findPlayerIdxWeighted(
+    atkXI,
+    ['CB', 'DMF', 'SB', 'CMF'],
+    ['ロブの達人', 'ティキタカ', 'シールド', '容赦なし'],
+    assisterIdx
+  );
+  const defenderIdx = findPlayerIdxWeighted(
+    defXI,
+    ['CB', 'DMF', 'SB', 'WB'],
+    ['予測', 'パスカット', 'ブロック', '空中要塞', 'ブルーザー']
+  );
   const shooter = atkXI[shooterIdx] || atkXI[0];
   const assister = atkXI[assisterIdx] || atkXI[0];
   const builder = atkXI[builderIdx] || atkXI[0];
@@ -644,77 +773,100 @@ export function stepMatchMinute(
     const hasSetSkill = getSkillLevel(shooter.skills, 'セッター') > 0 || getSkillLevel(assister.skills, 'セッター') > 0;
 
     let pattern: 'cross' | 'counter' | 'combo' | 'longshot' | 'corner' | 'fk' = 'combo';
-    if ((shotQuality <= 0.09 && rollPat < 0.6) || (hasLongSkill && shotQuality <= 0.11 && rollPat < 0.45)) pattern = 'longshot';
-    else if (rollPat < (hasSetSkill ? 0.16 : 0.13)) pattern = 'corner';
-    else if (rollPat < (hasSetSkill ? 0.25 : 0.21)) pattern = 'fk';
-    else if (atkTac.attack === 'long_counter' || ((atkTac.attack === 'short_counter' || hasCounterSkill) && rollPat < 0.54)) pattern = 'counter';
-    else if (atkTac.route === 'wings' || (hasCrossSkill && rollPat < 0.64) || rollPat < 0.50) pattern = 'cross';
+    if ((shotQuality <= 0.09 && rollPat < 0.6) || (hasLongSkill && shotQuality <= 0.115 && rollPat < 0.50)) pattern = 'longshot';
+    else if (rollPat < (hasSetSkill ? 0.18 : 0.13)) pattern = 'corner';
+    else if (rollPat < (hasSetSkill ? 0.28 : 0.21)) pattern = 'fk';
+    else if (
+      atkTac.attack === 'long_counter' ||
+      ((atkTac.attack === 'short_counter' || atkTac.build === 'direct' || hasCounterSkill) && rollPat < 0.56)
+    ) pattern = 'counter';
+    else if (atkTac.route === 'wings' || (hasCrossSkill && rollPat < 0.66) || (atkTac.build === 'direct' && rollPat < 0.60) || rollPat < 0.50) pattern = 'cross';
 
-    // 全29スキル（通常=1 / 金＋=2）を状況別に反映＋金＋発動演出を記録
+    // 全29スキル（通常=1.0 / レア(金)=2.8 の非線形パワー）を状況別に反映＋レア発動演出を記録
     let skillBonus = 0;
     let goldAtkTag = '';
     let goldDefTag = '';
     const addAtk = (name: string, lv: 0 | 1 | 2, w: number) => {
       if (!lv) return;
-      skillBonus += lv * w;
-      if (lv === 2 && !goldAtkTag) goldAtkTag = `${name}＋`;
+      skillBonus += (lv === 2 ? 2.8 : 1.0) * w;
+      if (lv === 2 && !goldAtkTag) goldAtkTag = toPlusSkill(name);
     };
     const addDef = (name: string, lv: 0 | 1 | 2, w: number) => {
       if (!lv) return;
-      skillBonus -= lv * w;
-      if (lv === 2 && !goldDefTag) goldDefTag = `${name}＋`;
+      skillBonus -= (lv === 2 ? 2.8 : 1.0) * w;
+      if (lv === 2 && !goldDefTag) goldDefTag = toPlusSkill(name);
     };
 
     // シュート系
-    if (pattern !== 'longshot' && pattern !== 'fk') addAtk('高精度', getSkillLevel(shooter.skills, '高精度'), 2.2);
-    if (pattern === 'longshot') addAtk('パワーシュート', getSkillLevel(shooter.skills, 'パワーシュート'), 2.8);
-    if (pattern === 'cross' || pattern === 'corner') addAtk('精密ヘディング', getSkillLevel(shooter.skills, '精密ヘディング'), 2.6);
+    if (pattern !== 'longshot' && pattern !== 'fk') addAtk('高精度', getSkillLevel(shooter.skills, '高精度'), 5.5);
+    if (pattern === 'longshot') addAtk('パワーシュート', getSkillLevel(shooter.skills, 'パワーシュート'), 9.5);
+    else addAtk('パワーシュート', getSkillLevel(shooter.skills, 'パワーシュート'), 2.2);
+    if (pattern === 'cross' || pattern === 'corner') addAtk('精密ヘディング', getSkillLevel(shooter.skills, '精密ヘディング'), 8.5);
     if (pattern === 'fk' || pattern === 'corner') {
-      addAtk('セッター', getSkillLevel(shooter.skills, 'セッター'), 2.8);
-      if (pattern === 'corner') addAtk('セッター', getSkillLevel(assister.skills, 'セッター'), 2.0);
+      addAtk('セッター', getSkillLevel(shooter.skills, 'セッター'), 10.5);
+      if (pattern === 'corner') addAtk('セッター', getSkillLevel(assister.skills, 'セッター'), 10.5);
     }
     if (M.minute >= 75 && Math.abs(M.hGoals - M.aGoals) <= 1) {
-      addAtk('ゲームチェンジャー', getSkillLevel(shooter.skills, 'ゲームチェンジャー'), 2.6);
-    } else if (shotQuality >= 0.13) {
-      addAtk('ゲームチェンジャー', getSkillLevel(shooter.skills, 'ゲームチェンジャー'), 1.0);
+      addAtk('ゲームチェンジャー', getSkillLevel(shooter.skills, 'ゲームチェンジャー'), 9.0);
+    } else if (shotQuality >= 0.12) {
+      addAtk('ゲームチェンジャー', getSkillLevel(shooter.skills, 'ゲームチェンジャー'), 3.5);
     }
 
     // パス＆コントロール系（アシスト役・フィニッシャーの崩し）
     if (pattern === 'counter') {
-      addAtk('鋭いパス', getSkillLevel(assister.skills, '鋭いパス'), 2.0);
-      addAtk('迅速', getSkillLevel(shooter.skills, '迅速'), 1.8);
-      addAtk('遠方スロー', getSkillLevel(atkGK?.skills, '遠方スロー'), 1.3);
+      addAtk('鋭いパス', getSkillLevel(assister.skills, '鋭いパス'), 7.0);
+      addAtk('迅速', getSkillLevel(shooter.skills, '迅速'), 6.5);
+      addAtk('遠方スロー', getSkillLevel(atkGK?.skills, '遠方スロー'), 5.5);
+      addAtk('独創', getSkillLevel(assister.skills, '独創'), 6.5);
+      addAtk('トラッパー', getSkillLevel(shooter.skills, 'トラッパー'), 5.0);
     }
-    if (pattern === 'cross') addAtk('大胆なパス', getSkillLevel(assister.skills, '大胆なパス'), 2.1);
+    if (pattern === 'cross' || pattern === 'corner') {
+      addAtk('大胆なパス', getSkillLevel(assister.skills, '大胆なパス'), 7.5);
+      addAtk('迅速', getSkillLevel(shooter.skills, '迅速'), 2.5);
+      addAtk('トラッパー', getSkillLevel(shooter.skills, 'トラッパー'), 5.0);
+      addAtk('テクニカル', getSkillLevel(shooter.skills, 'テクニカル'), 5.0);
+    }
     if (pattern === 'combo') {
-      addAtk('ティキタカ', getSkillLevel(assister.skills, 'ティキタカ'), 1.6);
-      addAtk('独創', getSkillLevel(assister.skills, '独創'), 2.0);
-      addAtk('トラッパー', getSkillLevel(shooter.skills, 'トラッパー'), 1.5);
-      addAtk('テクニカル', getSkillLevel(shooter.skills, 'テクニカル'), 1.5);
+      addAtk('鋭いパス', getSkillLevel(assister.skills, '鋭いパス'), 2.5);
+      addAtk('ティキタカ', getSkillLevel(assister.skills, 'ティキタカ'), 5.5);
+      addAtk('独創', getSkillLevel(assister.skills, '独創'), 6.5);
+      addAtk('トラッパー', getSkillLevel(shooter.skills, 'トラッパー'), 5.0);
+      addAtk('テクニカル', getSkillLevel(shooter.skills, 'テクニカル'), 5.0);
     }
-    addAtk('ロブの達人', getSkillLevel(builder.skills, 'ロブの達人'), 0.9);
-    addAtk('シールド', getSkillLevel(shooter.skills, 'シールド'), 0.9);
+    if (pattern === 'counter' || pattern === 'cross') {
+      addAtk('ロブの達人', getSkillLevel(builder.skills, 'ロブの達人'), 6.5);
+    } else {
+      addAtk('ロブの達人', getSkillLevel(builder.skills, 'ロブの達人'), 3.5);
+    }
+    if (pattern !== 'fk' && pattern !== 'corner') {
+      addAtk('シールド', getSkillLevel(shooter.skills, 'シールド'), 4.5);
+    }
 
     // 守備＆GK系
-    addDef('ブロック', getSkillLevel(defender?.skills, 'ブロック'), 1.8);
+    addDef('ブロック', getSkillLevel(defender?.skills, 'ブロック'), 6.0);
     if (pattern === 'cross' || pattern === 'corner') {
-      addDef('空中要塞', getSkillLevel(defender?.skills, '空中要塞'), 2.2);
-      addDef('クロス対応', getSkillLevel(defGK?.skills, 'クロス対応'), 2.4);
+      addDef('空中要塞', getSkillLevel(defender?.skills, '空中要塞'), 8.5);
+      addDef('クロス対応', getSkillLevel(defGK?.skills, 'クロス対応'), 9.0);
+    } else {
+      addDef('空中要塞', getSkillLevel(defender?.skills, '空中要塞'), 2.0);
+      addDef('クロス対応', getSkillLevel(defGK?.skills, 'クロス対応'), 1.8);
     }
-    if (pattern === 'counter' || shotQuality > 0.13) {
-      addDef('1v1接近戦', getSkillLevel(defGK?.skills, '1v1接近戦'), 2.4);
+    if (pattern === 'counter' || shotQuality > 0.12) {
+      addDef('1v1接近戦', getSkillLevel(defGK?.skills, '1v1接近戦'), 8.0);
+    } else {
+      addDef('1v1接近戦', getSkillLevel(defGK?.skills, '1v1接近戦'), 2.0);
     }
     if (pattern === 'longshot' || pattern === 'fk') {
-      addDef('守護神', getSkillLevel(defGK?.skills, '守護神'), 2.6);
+      addDef('守護神', getSkillLevel(defGK?.skills, '守護神'), 8.5);
     } else {
-      addDef('守護神', getSkillLevel(defGK?.skills, '守護神'), 1.4);
+      addDef('守護神', getSkillLevel(defGK?.skills, '守護神'), 5.0);
     }
-    addDef('予測', getSkillLevel(defender?.skills, '予測'), 1.2);
-    addDef('ブルーザー', getSkillLevel(defender?.skills, 'ブルーザー'), 1.1);
-    addDef('パスカット', getSkillLevel(defender?.skills, 'パスカット'), 1.0);
+    addDef('予測', getSkillLevel(defender?.skills, '予測'), 4.5);
+    addDef('ブルーザー', getSkillLevel(defender?.skills, 'ブルーザー'), 4.2);
+    addDef('パスカット', getSkillLevel(defender?.skills, 'パスカット'), 4.2);
 
     const goalProb = Math.min(
-      0.62,
+      0.65,
       shotQuality * Math.exp(MATCH_PARAMS.gkSlope * (atkR.att + skillBonus + homeAdv * 0.4 - defR.gk))
     );
     const isGoal = Math.random() < goalProb;
@@ -832,7 +984,7 @@ export function stepMatchMinute(
         : isLateDrama
         ? '土壇場の決勝級ゴール!! '
         : '';
-      const goldTag = goldAtkTag ? `【★${goldAtkTag}】` : '';
+      const goldTag = goldAtkTag ? `【${goldAtkTag}】` : '';
       const goalText =
         pattern === 'corner'
           ? `${dramaPrefix}${goldTag}GOAL!! [${atkName}] ${assister.name}のコーナーキックに${shooter.name}が頭で叩き込んだ！`
@@ -848,9 +1000,9 @@ export function stepMatchMinute(
 
       pushLog(M, 'goal', goalText, atkSide);
       const gBanner = {
-        text: `⚽ GOAL!! ${shooter.name}`,
+        text: `GOAL!! ${shooter.name}`,
         sub: goldAtkTag
-          ? `★${goldAtkTag} 発動｜${hasAssist ? `${atkName}（A：${assister.name}）` : atkName}`
+          ? `${goldAtkTag} 発動｜${hasAssist ? `${atkName}（A：${assister.name}）` : atkName}`
           : hasAssist
           ? `${atkName}（アシスト：${assister.name}）`
           : atkName,
@@ -874,7 +1026,7 @@ export function stepMatchMinute(
       eventBallY = reboundY;
 
       if (xg >= 0.09 || pattern === 'counter' || pattern === 'fk' || pattern === 'corner') {
-        const gDefPrefix = goldDefTag ? `【★${goldDefTag}】` : '';
+        const gDefPrefix = goldDefTag ? `【${goldDefTag}】` : '';
         const saveText =
           pattern === 'fk'
             ? `${gDefPrefix}スーパーセーブ！${shooter.name}の直接FKをGK ${defGK.name}が指先で弾き出す！`
@@ -883,8 +1035,8 @@ export function stepMatchMinute(
             : `${gDefPrefix}ビッグセーブ！${shooter.name}の強烈なシュートをGK ${defGK.name}が横っ飛びでセーブ！`;
         pushLog(M, 'save', saveText, defSide);
         const sBanner = {
-          text: `🧤 BIG SAVE! ${defGK.name}`,
-          sub: goldDefTag ? `★${goldDefTag} 発動｜${shooter.name}の決定機を阻止` : `${shooter.name}の決定機を阻止`,
+          text: `BIG SAVE! ${defGK.name}`,
+          sub: goldDefTag ? `${goldDefTag} 発動｜${shooter.name}の決定機を阻止` : `${shooter.name}の決定機を阻止`,
           tone: 'save' as const,
           color: defSide === 'home' ? M.homeColor : M.awayColor,
         };
@@ -907,7 +1059,7 @@ export function stepMatchMinute(
       const postText = `ポスト直撃!! ${shooter.name}の渾身のシュートは惜しくも枠に嫌われた！`;
       pushLog(M, 'woodwork', postText, atkSide);
       const pBanner = {
-        text: `💥 POST!! 惜しい！`,
+        text: `POST!! 惜しい！`,
         sub: `${shooter.name}のシュートが枠を直撃`,
         tone: 'post' as const,
         color: atkColor,
@@ -976,12 +1128,12 @@ export function stepMatchMinute(
       pushLog(
         M,
         'card',
-        `🟨 イエローカード！${defName}の${defender.name}が${assister.name}の突破をファウルで止め警告を受ける。`,
+        `警告：${defName}の${defender.name}が${assister.name}の突破をファウルで止めイエローカード。`,
         defSide
       );
       if (nowMs > 0) {
         activeBanner = {
-          text: `🟨 YELLOW CARD`,
+          text: `YELLOW CARD`,
           sub: `${defName} ${defender.name}`,
           tone: 'card',
           color: '#eab308',

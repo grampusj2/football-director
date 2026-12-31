@@ -16,6 +16,11 @@
     .anim-next { animation: slideFromRight 0.22s ease-out; }
     .anim-prev { animation: slideFromLeft 0.22s ease-out; }
     .anim-pop { animation: popFade 0.22s ease-out; }
+    @keyframes livePulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .live-dot { display:inline-block; width:7px; height:7px; border-radius:9999px; background:#ffffff; animation:livePulse 1.1s ease-in-out infinite; flex-shrink:0; }
+    .yc-pip { display:inline-block; width:7px; height:10px; border-radius:1px; background:#facc15; box-shadow:0 0 4px rgba(250,204,21,0.45); vertical-align:-1px; flex-shrink:0; }
+    .gold-skill-badge { border-color: rgba(251,191,36,0.75); background: linear-gradient(90deg, rgba(245,158,11,0.20), rgba(253,224,71,0.20), rgba(245,158,11,0.20)); color: #fde68a; font-weight: 700; box-shadow: 0 0 8px rgba(251,191,36,0.20); }
+    .inj-dot { display:inline-block; width:6px; height:6px; border-radius:9999px; background:#f43f5e; flex-shrink:0; }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
@@ -427,44 +432,87 @@ const ARCHETYPES = {
 };
 const SKILL_CAT_LABELS = { shooting:'シュート', passing:'パス', defense:'ディフェンス', control:'コントロール＆運動量', gk:'ゴールキーパー', trait:'性格・特性' };
 const PLUS_SUFFIX = '＋';
+const SVG_PATHS = {
+  sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M17 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
+  tv: '<rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>',
+  swap: '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  check: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  building: '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  dice: '<rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  arrowUp: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+  graduation: '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/>',
+  fastForward: '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>'
+};
+function svgIcon(name, cls='w-3.5 h-3.5 inline-block align-[-2px] shrink-0'){
+  const body = SVG_PATHS[name] || '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="${cls}" aria-hidden="true">${body}</svg>`;
+}
+function renderStarsHtml(rating){
+  let h = '<span class="inline-flex items-center gap-0.5 text-amber-400">';
+  for(let i=1;i<=5;i++){
+    if(rating>=i) h += `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" class="w-3 h-3"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+    else if(rating>=i-0.5) h += `<span class="relative inline-flex w-3 h-3"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-3 h-3 text-slate-600"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span class="absolute inset-0 overflow-hidden w-1/2"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" class="w-3 h-3 text-amber-400"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span></span>`;
+    else h += `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-3 h-3 text-slate-600"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+  }
+  return h + '</span>';
+}
 const SKILL_DEFS = [
   // シュート (5)
-  { name:'高精度', cat:'shooting', hasPlus:true, regs:['WEU','SAM'], desc:'エリア内外からコースを突く正確なシュートを放ち、決定力が高まる。', plusDesc:'圧巻の精度とカーブでGKの手が届かない隅へ確実に流し込む極上のフィニッシュ。', g:p=>p.mainPosition!=='GK'&&p.attributes.finishing>=71 },
-  { name:'パワーシュート', cat:'shooting', hasPlus:true, regs:['EEU','ENG','AFR'], desc:'エリア外からでも強烈な弾道のミドルシュートを撃ち込み、遠目からの得点を狙える。', plusDesc:'GKが弾ききれない規格外の弾丸ミドル。エリア外がそのまま得点圏になる。', g:p=>p.mainPosition!=='GK'&&p.attributes.shotPower>=73 },
-  { name:'精密ヘディング', cat:'shooting', hasPlus:true, regs:['EEU','ENG'], desc:'クロスやコーナーキックからのヘディング精度と威力が高まる。', plusDesc:'空中戦で競り勝ち、叩きつけるような決定的なヘッドを量産する。', g:p=>p.mainPosition!=='GK'&&p.attributes.aerial>=72&&p.attributes.finishing>=62 },
-  { name:'セッター', cat:'shooting', hasPlus:true, regs:['SAM','WEU','EAS'], desc:'直接フリーキックやコーナーキックの精度・変化が高まり、セットプレーの脅威が増す。', plusDesc:'壁を越えて鋭く落ちる極上のセットプレー。一振りで試合を動かせる名手。', g:p=>p.mainPosition!=='GK'&&p.attributes.setPiece>=72 },
-  { name:'ゲームチェンジャー', cat:'shooting', hasPlus:true, regs:['SAM','AFR'], desc:'試合終盤や接戦の局面で勝負強さを発揮し、トリッキーな一撃で流れを変える。', plusDesc:'大一番や土壇場で劇的な決勝弾を生み出す稀代の勝負師。', g:p=>p.mainPosition!=='GK'&&p.attributes.composure>=72&&(p.attributes.finishing>=68||p.attributes.dribbling>=72) },
+  { name:'高精度', rareName:'スナイパー', cat:'shooting', hasPlus:true, regs:['WEU','SAM'], desc:'エリア内外からコースを突く正確なシュートを放ち、決定力が高まる。', plusDesc:'圧巻の精度とカーブでGKの手が届かない隅へ確実に流し込む極上のフィニッシュ。', g:p=>p.mainPosition!=='GK'&&p.attributes.finishing>=71 },
+  { name:'パワーシュート', rareName:'キャノン砲', cat:'shooting', hasPlus:true, regs:['EEU','ENG','AFR'], desc:'エリア外からでも強烈な弾道のミドルシュートを撃ち込み、遠目からの得点を狙える。', plusDesc:'GKが弾ききれない規格外の弾丸ミドル。エリア外がそのまま得点圏になる。', g:p=>p.mainPosition!=='GK'&&p.attributes.shotPower>=73 },
+  { name:'精密ヘディング', rareName:'空中の覇者', cat:'shooting', hasPlus:true, regs:['EEU','ENG'], desc:'クロスやコーナーキックからのヘディング精度と威力が高まる。', plusDesc:'空中戦で競り勝ち、叩きつけるような決定的なヘッドを量産する。', g:p=>p.mainPosition!=='GK'&&p.attributes.aerial>=72&&p.attributes.finishing>=62 },
+  { name:'セッター', rareName:'魔球キッカー', cat:'shooting', hasPlus:true, regs:['SAM','WEU','EAS'], desc:'直接フリーキックやコーナーキックの精度・変化が高まり、セットプレーの脅威が増す。', plusDesc:'壁を越えて鋭く落ちる極上のセットプレー。一振りで試合を動かせる名手。', g:p=>p.mainPosition!=='GK'&&p.attributes.setPiece>=72 },
+  { name:'ゲームチェンジャー', rareName:'千両役者', cat:'shooting', hasPlus:true, regs:['SAM','AFR'], desc:'試合終盤や接戦の局面で勝負強さを発揮し、トリッキーな一撃で流れを変える。', plusDesc:'大一番や土壇場で劇的な決勝弾を生み出す稀代の勝負師。', g:p=>p.mainPosition!=='GK'&&p.attributes.composure>=72&&(p.attributes.finishing>=68||p.attributes.dribbling>=72) },
   // パス (5)
-  { name:'鋭いパス', cat:'passing', hasPlus:true, regs:['WEU','EAS','SAM'], desc:'DFラインの背後を突き刺すスルーパスの精度が高く、高速カウンターの起点になる。', plusDesc:'針の穴を通すような極上のスルーパスで、味方をGKとの1対1へ導く。', g:p=>p.mainPosition!=='GK'&&p.attributes.vision>=72&&p.attributes.shortPass>=70 },
-  { name:'ティキタカ', cat:'passing', hasPlus:true, regs:['WEU','EAS'], desc:'狭い局面でもダイレクトなショートパスを正確に繋ぎ、中盤支配と中央崩しを強化。', plusDesc:'息を呑むワンタッチ連携で相手のプレスを完全に無効化し、中央をこじ開ける。', g:p=>p.mainPosition!=='GK'&&p.attributes.shortPass>=73 },
-  { name:'ロブの達人', cat:'passing', hasPlus:true, regs:['ENG','WEU','EEU'], desc:'正確なロングフィードと浮き球パスで一気にサイドや前線へ展開できる。', plusDesc:'自陣深くからピンポイントで前線へ届ける極上のロングパスで局面を一変させる。', g:p=>p.mainPosition!=='GK'&&p.attributes.longPass>=73 },
-  { name:'大胆なパス', cat:'passing', hasPlus:true, regs:['ENG','NAM','WEU'], desc:'速く曲がる高精度クロスを供給し、サイド攻撃からの決定機を大きく増やす。', plusDesc:'GKとDFの間の最も危険なコースへ鋭いクロスを連発するサイドの支配者。', g:p=>p.mainPosition!=='GK'&&p.attributes.crossing>=72 },
-  { name:'独創', cat:'passing', hasPlus:true, regs:['SAM','WEU'], desc:'相手の意表を突く創造的なラストパスで、堅い守備ブロックに風穴を開ける。', plusDesc:'誰にも見えないパスコースを切り拓く天才的な閃きで決定機を創り出す。', g:p=>p.mainPosition!=='GK'&&p.attributes.vision>=74&&p.attributes.dribbling>=70 },
+  { name:'鋭いパス', rareName:'針穴の魔術師', cat:'passing', hasPlus:true, regs:['WEU','EAS','SAM'], desc:'DFラインの背後を突き刺すスルーパスの精度が高く、高速カウンターの起点になる。', plusDesc:'針の穴を通すような極上のスルーパスで、味方をGKとの1対1へ導く。', g:p=>p.mainPosition!=='GK'&&p.attributes.vision>=72&&p.attributes.shortPass>=70 },
+  { name:'ティキタカ', rareName:'マエストロ', cat:'passing', hasPlus:true, regs:['WEU','EAS'], desc:'狭い局面でもダイレクトなショートパスを正確に繋ぎ、中盤支配と中央崩しを強化。', plusDesc:'息を呑むワンタッチ連携で相手のプレスを完全に無効化し、中央をこじ開ける。', g:p=>p.mainPosition!=='GK'&&p.attributes.shortPass>=73 },
+  { name:'ロブの達人', rareName:'神眼フィード', cat:'passing', hasPlus:true, regs:['ENG','WEU','EEU'], desc:'正確なロングフィードと浮き球パスで一気にサイドや前線へ展開できる。', plusDesc:'自陣深くからピンポイントで前線へ届ける極上のロングパスで局面を一変させる。', g:p=>p.mainPosition!=='GK'&&p.attributes.longPass>=73 },
+  { name:'大胆なパス', rareName:'黄金のクロス', cat:'passing', hasPlus:true, regs:['ENG','NAM','WEU'], desc:'速く曲がる高精度クロスを供給し、サイド攻撃からの決定機を大きく増やす。', plusDesc:'GKとDFの間の最も危険なコースへ鋭いクロスを連発するサイドの支配者。', g:p=>p.mainPosition!=='GK'&&p.attributes.crossing>=72 },
+  { name:'独創', rareName:'ファンタジスタ', cat:'passing', hasPlus:true, regs:['SAM','WEU'], desc:'相手の意表を突く創造的なラストパスで、堅い守備ブロックに風穴を開ける。', plusDesc:'誰にも見えないパスコースを切り拓く天才的な閃きで決定機を創り出す。', g:p=>p.mainPosition!=='GK'&&p.attributes.vision>=74&&p.attributes.dribbling>=70 },
   // ディフェンス (5)
-  { name:'予測', cat:'defense', hasPlus:true, regs:['WEU','ENG','EAS'], desc:'相手の動きを先読みしたクリーンなタックルで、確実に足元からボールを奪い取る。', plusDesc:'1対1でほぼ抜かれない鉄壁の読みと奪取力。奪った瞬間から攻撃に転じられる。', g:p=>p.mainPosition!=='GK'&&p.attributes.tackling>=72 },
-  { name:'パスカット', cat:'defense', hasPlus:true, regs:['EAS','WEU','AFR'], desc:'広い予測範囲で相手のパスコースを遮断し、中盤・最終ラインでインターセプトを量産。', plusDesc:'相手の縦パスやスルーパスを次々と刈り取り、攻撃の芽を完全に摘み取る。', g:p=>p.mainPosition!=='GK'&&p.attributes.interception>=72 },
-  { name:'ブロック', cat:'defense', hasPlus:true, regs:['ENG','EEU'], desc:'シュートコースへ素早く身体を投げ出し、決定的な一撃をゴール前で防ぐ。', plusDesc:'ゴールマウス前に立ちはだかる防波堤。枠内シュートを執念のブロックで弾き返す。', g:p=>['CB','DMF','SB','WB'].includes(p.mainPosition)&&p.attributes.tackling>=70&&p.attributes.interception>=68 },
-  { name:'空中要塞', cat:'defense', hasPlus:true, regs:['EEU','ENG','AFR'], desc:'守備時の空中戦で圧倒的な高さを誇り、相手のクロスやセットプレーを跳ね返す。', plusDesc:'ペナルティエリアの制空権を完全掌握。ハイボールからの失点リスクを大幅に抑える。', g:p=>['CB','DMF','SB'].includes(p.mainPosition)&&p.attributes.aerial>=73 },
-  { name:'ブルーザー', cat:'defense', hasPlus:true, regs:['AFR','ENG','EEU'], desc:'力強いボディコンタクトでボールホルダーを押し出し、フィジカル勝負で奪い切る。', plusDesc:'圧倒的なフィジカルで相手アタッカーを吹き飛ばす無双のボールハンター。', g:p=>p.mainPosition!=='GK'&&p.attributes.strength>=74&&p.attributes.tackling>=68 },
+  { name:'予測', rareName:'鉄壁の読み', cat:'defense', hasPlus:true, regs:['WEU','ENG','EAS'], desc:'相手の動きを先読みしたクリーンなタックルで、確実に足元からボールを奪い取る。', plusDesc:'1対1でほぼ抜かれない鉄壁の読みと奪取力。奪った瞬間から攻撃に転じられる。', g:p=>p.mainPosition!=='GK'&&p.attributes.tackling>=72 },
+  { name:'パスカット', rareName:'完全遮断', cat:'defense', hasPlus:true, regs:['EAS','WEU','AFR'], desc:'広い予測範囲で相手のパスコースを遮断し、中盤・最終ラインでインターセプトを量産。', plusDesc:'相手の縦パスやスルーパスを次々と刈り取り、攻撃の芽を完全に摘み取る。', g:p=>p.mainPosition!=='GK'&&p.attributes.interception>=72 },
+  { name:'ブロック', rareName:'不落の防波堤', cat:'defense', hasPlus:true, regs:['ENG','EEU'], desc:'シュートコースへ素早く身体を投げ出し、決定的な一撃をゴール前で防ぐ。', plusDesc:'ゴールマウス前に立ちはだかる防波堤。枠内シュートを執念のブロックで弾き返す。', g:p=>['CB','DMF','SB','WB'].includes(p.mainPosition)&&p.attributes.tackling>=70&&p.attributes.interception>=68 },
+  { name:'空中要塞', rareName:'絶対制空', cat:'defense', hasPlus:true, regs:['EEU','ENG','AFR'], desc:'守備時の空中戦で圧倒的な高さを誇り、相手のクロスやセットプレーを跳ね返す。', plusDesc:'ペナルティエリアの制空権を完全掌握。ハイボールからの失点リスクを大幅に抑える。', g:p=>['CB','DMF','SB'].includes(p.mainPosition)&&p.attributes.aerial>=73 },
+  { name:'ブルーザー', rareName:'鋼鉄の潰し屋', cat:'defense', hasPlus:true, regs:['AFR','ENG','EEU'], desc:'力強いボディコンタクトでボールホルダーを押し出し、フィジカル勝負で奪い切る。', plusDesc:'圧倒的なフィジカルで相手アタッカーを吹き飛ばす無双のボールハンター。', g:p=>p.mainPosition!=='GK'&&p.attributes.strength>=74&&p.attributes.tackling>=68 },
   // コントロール＆運動量 (5)
-  { name:'テクニカル', cat:'control', hasPlus:true, regs:['SAM','WEU','EAS'], desc:'細かなボールタッチと鋭い切り返しで、狭いエリアでも相手DFをかわして運べる。', plusDesc:'足元に吸い付くような極上のドリブルで複数人を翻弄し、決定機へ持ち込む。', g:p=>p.mainPosition!=='GK'&&p.attributes.dribbling>=73 },
-  { name:'迅速', cat:'control', hasPlus:true, regs:['AFR','NAM','SAM'], desc:'トップスピードに乗った縦へのドリブル突破で相手DFを置き去りにする。', plusDesc:'一瞬の加速で裏へ抜け出し、誰も追いつけない独走カウンターを仕掛ける。', g:p=>p.mainPosition!=='GK'&&p.attributes.speed>=75&&p.attributes.agility>=70 },
-  { name:'トラッパー', cat:'control', hasPlus:true, regs:['EAS','WEU','SAM'], desc:'難しいパスもピタリと足元に収め、次のシュートやパスへ滑らかに移行できる。', plusDesc:'ファーストタッチ一つで相手DFを置き去りにする至高のボールコントロール。', g:p=>p.mainPosition!=='GK'&&p.attributes.dribbling>=70&&p.attributes.composure>=70 },
-  { name:'シールド', cat:'control', hasPlus:true, regs:['WEU','AFR','SAM'], desc:'相手の激しいプレスを受けても身体を上手く使ってボールを失わずキープできる。', plusDesc:'囲まれても奪われない抜群のキープ力で、チームの攻撃に確かな時間を作る。', g:p=>p.mainPosition!=='GK'&&p.attributes.strength>=70&&p.attributes.composure>=70 },
-  { name:'容赦なし', cat:'control', hasPlus:true, regs:['EAS','ENG','NAM','AFR'], desc:'試合終盤までスタミナが落ちにくく、ハイプレスや攻守の往復を支え続ける。', plusDesc:'90分フル稼働しても運動量が衰えない鉄のエンジン。チーム全体のプレス強度も高まる。', g:p=>p.mainPosition!=='GK'&&p.attributes.stamina>=74 },
+  { name:'テクニカル', rareName:'魔術ドリブル', cat:'control', hasPlus:true, regs:['SAM','WEU','EAS'], desc:'細かなボールタッチと鋭い切り返しで、狭いエリアでも相手DFをかわして運べる。', plusDesc:'足元に吸い付くような極上のドリブルで複数人を翻弄し、決定機へ持ち込む。', g:p=>p.mainPosition!=='GK'&&p.attributes.dribbling>=73 },
+  { name:'迅速', rareName:'電光石火', cat:'control', hasPlus:true, regs:['AFR','NAM','SAM'], desc:'トップスピードに乗った縦へのドリブル突破で相手DFを置き去りにする。', plusDesc:'一瞬の加速で裏へ抜け出し、誰も追いつけない独走カウンターを仕掛ける。', g:p=>p.mainPosition!=='GK'&&p.attributes.speed>=75&&p.attributes.agility>=70 },
+  { name:'トラッパー', rareName:'至高のトラップ', cat:'control', hasPlus:true, regs:['EAS','WEU','SAM'], desc:'難しいパスもピタリと足元に収め、次のシュートやパスへ滑らかに移行できる。', plusDesc:'ファーストタッチ一つで相手DFを置き去りにする至高のボールコントロール。', g:p=>p.mainPosition!=='GK'&&p.attributes.dribbling>=70&&p.attributes.composure>=70 },
+  { name:'シールド', rareName:'不動のキープ', cat:'control', hasPlus:true, regs:['WEU','AFR','SAM'], desc:'相手の激しいプレスを受けても身体を上手く使ってボールを失わずキープできる。', plusDesc:'囲まれても奪われない抜群のキープ力で、チームの攻撃に確かな時間を作る。', g:p=>p.mainPosition!=='GK'&&p.attributes.strength>=70&&p.attributes.composure>=70 },
+  { name:'容赦なし', rareName:'鉄の心臓', cat:'control', hasPlus:true, regs:['EAS','ENG','NAM','AFR'], desc:'試合終盤までスタミナが落ちにくく、ハイプレスや攻守の往復を支え続ける。', plusDesc:'90分フル稼働しても運動量が衰えない鉄のエンジン。チーム全体のプレス強度も高まる。', g:p=>p.mainPosition!=='GK'&&p.attributes.stamina>=74 },
   // ゴールキーパー (4)
-  { name:'1v1接近戦', cat:'gk', hasPlus:true, regs:['WEU','SAM','EAS'], desc:'抜け出された相手へ果敢に間合いを詰め、至近距離のシュートを身体を張って防ぐ。', plusDesc:'絶体絶命の1対1を驚異的な反応と飛び出しで何度も止める守護の要。', g:p=>p.mainPosition==='GK'&&p.attributes.gkSaving>=72 },
-  { name:'守護神', cat:'gk', hasPlus:true, regs:['EEU','WEU','ENG'], desc:'鋭いダイビングでコースを突くミドルシュートや直接FKを指先で弾き出す。', plusDesc:'入ったと思われた一撃をことごとく防ぐ超人的なセービング範囲。', g:p=>p.mainPosition==='GK'&&p.attributes.gkSaving>=74 },
-  { name:'クロス対応', cat:'gk', hasPlus:true, regs:['EEU','ENG'], desc:'エリア内へのクロスやコーナーキックに力強く飛び出し、確実にキャッチ・クリアする。', plusDesc:'ハイボールとセットプレーの脅威を完全に封じ込める圧倒的なエリア支配力。', g:p=>p.mainPosition==='GK'&&p.attributes.gkHandling>=72 },
-  { name:'遠方スロー', cat:'gk', hasPlus:true, regs:['SAM','WEU','NAM'], desc:'キャッチ直後から素早く遠くへボールを配球し、相手の陣形が整う前に反撃を開始できる。', plusDesc:'守備から一瞬で決定的な高速カウンターへ繋げる正確無比なロングフィード＆スロー。', g:p=>p.mainPosition==='GK'&&p.attributes.gkKicking>=71 },
+  { name:'1v1接近戦', rareName:'至近距離の壁', cat:'gk', hasPlus:true, regs:['WEU','SAM','EAS'], desc:'抜け出された相手へ果敢に間合いを詰め、至近距離のシュートを身体を張って防ぐ。', plusDesc:'絶体絶命の1対1を驚異的な反応と飛び出しで何度も止める守護の要。', g:p=>p.mainPosition==='GK'&&p.attributes.gkSaving>=72 },
+  { name:'守護神', rareName:'難攻不落', cat:'gk', hasPlus:true, regs:['EEU','WEU','ENG'], desc:'鋭いダイビングでコースを突くミドルシュートや直接FKを指先で弾き出す。', plusDesc:'入ったと思われた一撃をことごとく防ぐ超人的なセービング範囲。', g:p=>p.mainPosition==='GK'&&p.attributes.gkSaving>=74 },
+  { name:'クロス対応', rareName:'エリアの支配者', cat:'gk', hasPlus:true, regs:['EEU','ENG'], desc:'エリア内へのクロスやコーナーキックに力強く飛び出し、確実にキャッチ・クリアする。', plusDesc:'ハイボールとセットプレーの脅威を完全に封じ込める圧倒的なエリア支配力。', g:p=>p.mainPosition==='GK'&&p.attributes.gkHandling>=72 },
+  { name:'遠方スロー', rareName:'電撃フィード', cat:'gk', hasPlus:true, regs:['SAM','WEU','NAM'], desc:'キャッチ直後から素早く遠くへボールを配球し、相手の陣形が整う前に反撃を開始できる。', plusDesc:'守備から一瞬で決定的な高速カウンターへ繋げる正確無比なロングフィード＆スロー。', g:p=>p.mainPosition==='GK'&&p.attributes.gkKicking>=71 },
   // 性格・特性 (5)
   { name:'リーダーシップ', cat:'trait', hasPlus:false, regs:['ENG','WEU','EAS'], desc:'ピッチ上でチームを鼓舞・統率し、試合全体のパフォーマンスと安定感を底上げする。', g:p=>p.age>=25&&p.attributes.composure>=72 },
-  { name:'鉄人', cat:'trait', hasPlus:false, regs:['ENG','EAS','EEU'], desc:'頑強な身体と高い自己管理で怪我をしにくく、連戦での疲労回復も早い。', g:p=>p.attributes.stamina>=70 },
+  { name:'鉄人', cat:'trait', hasPlus:false, regs:['ENG','EAS','EEU'], desc:'頑強な身体と高い自己管理で怪我をしにくく、連戦での疲労回復も早い。試合中の消耗も抑える。', g:p=>p.attributes.stamina>=70 },
   { name:'スーパーサブ', cat:'trait', hasPlus:false, regs:['SAM','EAS','AFR','NAM'], desc:'後半からの途中出場で真価を発揮し、疲れた相手守備陣を切り裂く切り札。', g:p=>p.mainPosition!=='GK' },
   { name:'チームプレイヤー', cat:'trait', hasPlus:false, regs:['EAS','WEU','ENG'], desc:'献身的な振る舞いでチームへの順応が早く、ピッチ上の連携力を高める。', g:p=>p.attributes.composure>=66 },
   { name:'クラブの象徴', cat:'trait', hasPlus:false, regs:['ENG','WEU'], desc:'クラブへの強い愛着を持ち、ホーム戦や接戦で底力を発揮。他クラブへの移籍も選びにくい。', g:p=>p.age>=24&&p.attributes.composure>=70 }
 ];
 const SKILL_DEF_MAP = Object.fromEntries(SKILL_DEFS.map(d=>[d.name,d]));
+const RARE_TO_BASE_MAP = {};
+const BASE_TO_RARE_MAP = {};
+for(const d of SKILL_DEFS){ if(d.hasPlus&&d.rareName){ RARE_TO_BASE_MAP[d.rareName]=d.name; BASE_TO_RARE_MAP[d.name]=d.rareName; } }
 const LEGACY_SKILL_MAP = {
   '決定機の鬼':'高精度','ミドル砲':'パワーシュート','ピンポイントクロス':'大胆なパス','エアバトルの覇者':'精密ヘディング',
   'ファーストタッチの魔術師':'トラッパー','スピードスター':'迅速','FK職人':'セッター','キラーパス':'鋭いパス',
@@ -473,14 +521,20 @@ const LEGACY_SKILL_MAP = {
   '神セーブ':'守護神','ハイボールの守護神':'クロス対応','キャプテンシー':'リーダーシップ','ビッグマッチ男':'ゲームチェンジャー',
   'ムードメーカー':'チームプレイヤー','クラッチプレーヤー':'ゲームチェンジャー'
 };
-const isPlusSkill = s => typeof s==='string' && s.endsWith(PLUS_SUFFIX);
-const baseSkillName = s => isPlusSkill(s) ? s.slice(0,-PLUS_SUFFIX.length) : s;
+const isPlusSkill = s => typeof s==='string' && (Boolean(RARE_TO_BASE_MAP[s]) || s.endsWith(PLUS_SUFFIX));
+const baseSkillName = s => typeof s!=='string' ? '' : (RARE_TO_BASE_MAP[s] || (s.endsWith(PLUS_SUFFIX) ? s.slice(0,-PLUS_SUFFIX.length) : s));
 const getSkillDef = s => SKILL_DEF_MAP[baseSkillName(s)];
-const toPlusSkill = b => { const bn=baseSkillName(b), d=SKILL_DEF_MAP[bn]; return d&&d.hasPlus?`${bn}${PLUS_SUFFIX}`:bn; };
+const toPlusSkill = b => { const bn=baseSkillName(b); return BASE_TO_RARE_MAP[bn]||bn; };
 const getSkillTier = s => isPlusSkill(s)?'plus':(getSkillDef(s)?.cat==='trait'?'trait':'normal');
 const getSkillDesc = s => { const d=getSkillDef(s); return !d?'':(isPlusSkill(s)&&d.plusDesc?d.plusDesc:d.desc); };
-const getSkillLevel = (sks, base) => (!Array.isArray(sks)||!sks.length)?0:sks.includes(`${base}${PLUS_SUFFIX}`)?2:sks.includes(base)?1:0;
+const getSkillLevel = (sks, base) => { if(!Array.isArray(sks)||!sks.length) return 0; const r=BASE_TO_RARE_MAP[base]; return ((r&&sks.includes(r))||sks.includes(`${base}${PLUS_SUFFIX}`))?2:sks.includes(base)?1:0; };
+const getSkillPower = (sks, base) => { const lv=getSkillLevel(sks,base); return lv===2?2.8:lv===1?1.0:0; };
 const countPlusSkills = sks => (sks||[]).filter(isPlusSkill).length;
+function getMentoringInheritRate(kind, sameGroup){
+  if(kind==='from_plus') return sameGroup?0.09:0.07;
+  if(kind==='upgrade_plus') return sameGroup?0.17:0.13;
+  return sameGroup?0.22:0.17;
+}
 function normalizeSkills(raw){
   if(!Array.isArray(raw)) return [];
   const map = new Map();
@@ -488,7 +542,7 @@ function normalizeSkills(raw){
     if(typeof item!=='string'||!item.trim()) continue;
     const plus = isPlusSkill(item), rb = baseSkillName(item), mb = LEGACY_SKILL_MAP[rb]||rb, def = SKILL_DEF_MAP[mb];
     if(!def) continue;
-    const fn = plus&&def.hasPlus ? `${mb}${PLUS_SUFFIX}` : mb;
+    const fn = plus&&def.hasPlus ? toPlusSkill(mb) : mb;
     const prev = map.get(mb);
     if(!prev || (!isPlusSkill(prev)&&isPlusSkill(fn))) map.set(mb, fn);
   }
@@ -502,8 +556,9 @@ function getInheritableSkillOptions(mentorSks, menteeSks){
     if(!def) continue;
     if(mLv===2){
       if(yLv===2) continue;
-      if(yLv===1) out.push({mentorSkill:ms,baseName:base,kind:'upgrade_plus',previewLabel:`${base} → ${base}${PLUS_SUFFIX}（金へ進化）`});
-      else out.push({mentorSkill:ms,baseName:base,kind:'from_plus',previewLabel:`${base}（極稀に${base}${PLUS_SUFFIX}開眼）`});
+      const rareName = toPlusSkill(base);
+      if(yLv===1) out.push({mentorSkill:ms,baseName:base,kind:'upgrade_plus',previewLabel:`${base} → ${rareName}（下位所持・継承率UP）`});
+      else out.push({mentorSkill:ms,baseName:base,kind:'from_plus',previewLabel:`${rareName}（レア直接継承・低確率）`});
     } else {
       if(yLv>=1) continue;
       out.push({mentorSkill:ms,baseName:base,kind:def.cat==='trait'?'trait':'normal',previewLabel:base});
@@ -511,16 +566,16 @@ function getInheritableSkillOptions(mentorSks, menteeSks){
   }
   return out;
 }
-function applyInheritedSkill(menteeSks, opt, roll){
+function applyInheritedSkill(menteeSks, opt){
   const next=[...normalizeSkills(menteeSks)];
   if(opt.kind==='upgrade_plus'){
-    const pn=toPlusSkill(opt.baseName);
-    return { nextSkills:normalizeSkills([...next.filter(s=>baseSkillName(s)!==opt.baseName), pn]), gainedSkill:pn, upgraded:true, directPlus:false };
+    const rn=toPlusSkill(opt.baseName);
+    return { nextSkills:normalizeSkills([...next.filter(s=>baseSkillName(s)!==opt.baseName), rn]), gainedSkill:rn, upgraded:true, directPlus:false };
   }
-  if(opt.kind==='from_plus' && roll<0.14){
-    const pn=toPlusSkill(opt.baseName);
-    next.push(pn);
-    return { nextSkills:normalizeSkills(next), gainedSkill:pn, upgraded:false, directPlus:true };
+  if(opt.kind==='from_plus'){
+    const rn=toPlusSkill(opt.baseName);
+    next.push(rn);
+    return { nextSkills:normalizeSkills(next), gainedSkill:rn, upgraded:false, directPlus:true };
   }
   next.push(opt.baseName);
   return { nextSkills:normalizeSkills(next), gainedSkill:opt.baseName, upgraded:false, directPlus:false };
@@ -553,27 +608,27 @@ function rollGeneratedSkills({ mainPosition, age, ovr, potentialAbility, growthT
   }
   const res=[]; let pCnt=0, maxP=(!isAcademy&&ovr>=86)?2:1;
   for(const d of picked){
-    if(d.hasPlus && pCnt<maxP && Math.random()<pCh){ res.push(`${d.name}${PLUS_SUFFIX}`); pCnt++; pCh*=0.22; }
+    if(d.hasPlus && pCnt<maxP && Math.random()<pCh){ res.push(toPlusSkill(d.name)); pCnt++; pCh*=0.22; }
     else res.push(d.name);
   }
   if(pCnt===0 && pCh>0 && Math.random()<pCh*0.45 && res.length<maxNat){
     const pc = eligible.filter(d=>d.hasPlus&&!used.has(d.name));
-    if(pc.length) res.push(`${pick(pc).name}${PLUS_SUFFIX}`);
+    if(pc.length) res.push(toPlusSkill(pick(pc).name));
   }
   return normalizeSkills(res);
 }
 function skillBadgeHtml(skill, opts={}){
   const plus=isPlusSkill(skill), tier=getSkillTier(skill), def=getSkillDef(skill), desc=getSkillDesc(skill);
-  const tip = (desc?`[${def?SKILL_CAT_LABELS[def.cat]:''}${plus?'・レア金':''}] ${desc}`:skill).replace(/"/g,'&quot;');
+  const tip = (desc?`[${def?SKILL_CAT_LABELS[def.cat]:''}${plus&&def?`・レア金（下位: ${def.name}）`:''}] ${desc}`:skill).replace(/"/g,'&quot;');
   const sz = opts.compact?'px-1.5 py-0.5 text-[10px]':'px-2 py-0.5 text-[11px]';
   const cls = opts.muted
     ? 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] opacity-60'
     : plus
-    ? 'border-amber-400/80 bg-amber-500/25 text-amber-300 font-bold shadow-[0_0_8px_rgba(251,191,36,0.28)]'
+    ? 'gold-skill-badge'
     : tier==='trait'
     ? 'border-violet-500/50 bg-violet-500/15 text-violet-300 font-medium'
     : 'border-[var(--border)] bg-[var(--secondary)] text-[var(--foreground)] font-medium';
-  return `<span title="${tip}" class="inline-flex items-center gap-0.5 rounded border whitespace-nowrap ${sz} ${cls}">${plus&&!opts.muted?'<span class="text-amber-400">★</span>':''}<span>${skill}</span>${opts.suffix?`<span class="opacity-75 text-[10px]">${opts.suffix}</span>`:''}</span>`;
+  return `<span title="${tip}" class="inline-flex items-center gap-1 rounded border whitespace-nowrap tracking-tight ${sz} ${cls}">${plus&&!opts.muted?svgIcon('sparkles','w-2.5 h-2.5 text-amber-300 shrink-0'):''}<span>${skill}</span>${opts.suffix?`<span class="opacity-75 text-[10px]">${opts.suffix}</span>`:''}</span>`;
 }
 const MATCH_PARAMS = { homeBoost:2.6, baseAtk:0.285, midSlope:0.030, attSlope:0.021, gkSlope:0.015, baseXg:0.107 };
 
@@ -855,7 +910,7 @@ function recommendFormationAndTactics(squad){
   const build = (attack==='possession' || (buildScore>=67 && buildScore>=gkKick-4)) ? 'short' : 'direct';
 
   const routeJP = { balanced:'バランス', center:'中央突破', wings:'両サイド' };
-  const buildJP = { short:'ショート繋ぎ', direct:'ダイレクト' };
+  const buildJP = { short:'ショートパス繋ぎ', direct:'ロングボール主体' };
   const atkReason = attack==='possession'
     ? '中盤から後方のパス精度と視野が優れており、ボールを握って崩す形が合う'
     : attack==='short_counter'
@@ -865,7 +920,7 @@ function recommendFormationAndTactics(squad){
         : '攻守の能力バランスが良く、相手に応じて柔軟に主導権を握れる';
   const routeReason = route==='wings' ? '両サイドの突破力とクロス精度を活かす狙い' : route==='center' ? '中央のコンビネーションと決定力を軸にする狙い' : '中央とサイドを織り交ぜて揺さぶる狙い';
   const defReason = line==='high' ? 'DF陣のスピードと運動量を活かし、高い位置から相手を押し込める' : line==='low' ? 'DFラインの背後ケアを重視し、コンパクトなブロックで堅く守れる' : '攻守のバランスを保ちつつ、無理なくラインコントロールできる';
-  const buildReason = build==='short' ? '後方から丁寧に繋ぐ展開向き' : '前線へ素早く送り込むダイレクト展開向き';
+  const buildReason = build==='short' ? '後方からショートパスで丁寧に繋ぐ展開向き' : '中盤を省略して前線へロングボールを送る展開向き';
   const reasons = [
     `陣形 ${best.formation}：現メンバーの本職適性が最も高く、戦力を無理なく引き出せる布陣${best.poorCount>0?'（一部は柔軟に配置）':''}`,
     `攻撃「${TAC_ATTACK_JP[attack]}」×「${routeJP[route]}」：${atkReason}（${routeReason}）`,
@@ -1033,41 +1088,66 @@ function createNewGame(playerClubId, customClub=null){
 
 // ---------- 試合エンジン（EPL統計キャリブレーション＋連続2Dプレー演出） ----------
 function fmtMin(m){ if(m<=0) return "0'"; return m<=90 ? `${m}'` : `90+${m-90}'`; }
+function softCap(v, knee=5.5, max=9.0){ return v<=knee ? v : Math.min(max, knee+(v-knee)*0.45); }
 function calcTacMod(m,o,ment='balanced'){
   let att=0,mid=0,def=0,sd=1;
   if(m.attack==='possession'){mid+=2; if(o.line==='low'||o.press==='low')att+=1.8; if(o.press==='high'){mid-=1.6;def-=1.2;}}
   else if(m.attack==='short_counter'){if(o.line==='high'||o.press==='high')att+=2.2; if(o.line==='low')att-=1.5;}
   else if(m.attack==='long_counter'){mid-=1.8; if(o.line==='high')att+=2.6; if(o.line==='low')att-=1;}
+  if(m.build==='short'){mid+=0.9; if(o.press==='high')def-=0.7;}
+  else if(m.build==='direct'){att+=0.9; mid-=0.7; if(o.press==='high')att+=0.6;}
   if(m.press==='high'){mid+=1.5;def+=0.8;sd*=1.32;} if(m.press==='low'){mid-=1.2;def+=1;sd*=0.78;}
   if(m.line==='high'){mid+=1; if(o.attack==='long_counter')def-=2.2;} if(m.line==='low'){def+=1.5;mid-=1;}
   if(ment==='attacking'){att+=1.9;mid+=0.5;def-=1.6;sd*=1.14;}
   else if(ment==='defensive'){def+=1.9;mid-=0.4;att-=1.5;sd*=0.9;}
   return {att,mid,def,sd};
 }
-function calcLineRatings(xi, mTac, oTac, ment='balanced'){
+function calcLineRatings(xi, mTac, oTac, ment='balanced', isHome=true, minute=45, goalDiff=0){
   let aS=0,aN=0,mS=0,mN=0,dS=0,dN=0,gk=70;
-  const teamBoost = (xi.some(p=>p.skills.includes('リーダーシップ'))?0.65:0)
-    + Math.min(0.6, xi.filter(p=>p.skills.includes('チームプレイヤー')).length*0.25)
-    + (xi.some(p=>p.skills.includes('クラブの象徴'))?0.35:0);
+  let attSk=0, midSk=0, defSk=0, gkSk=0;
+  const teamBoost = (xi.some(p=>p.skills.includes('リーダーシップ'))?0.32:0)
+    + Math.min(0.36, xi.filter(p=>p.skills.includes('チームプレイヤー')).length*0.14)
+    + (xi.some(p=>p.skills.includes('クラブの象徴'))?(isHome?0.30:0.08):0);
+  const isClutch = minute>=70 && Math.abs(goalDiff)<=1;
   for(const p of xi){
-    const eff = (p.ovr+teamBoost)*(p.staminaNow>=60?1:0.76+(p.staminaNow/60)*0.24)*p.subBonus;
+    const eff = (p.ovr+teamBoost)*(p.staminaNow>=72?1:0.78+(p.staminaNow/72)*0.22)*p.subBonus;
+    const pw = base => getSkillPower(p.skills, base);
     if(p.slotPos==='GK'){
-      gk = eff + getSkillLevel(p.skills,'守護神')*0.55 + getSkillLevel(p.skills,'1v1接近戦')*0.45 + getSkillLevel(p.skills,'クロス対応')*0.45;
+      gk = eff;
+      gkSk += pw('守護神')*2.1 + pw('1v1接近戦')*1.9 + pw('クロス対応')*1.9;
+      const far = pw('遠方スロー');
+      if(far){ gkSk+=far*0.8; attSk+=far*0.65; midSk+=far*0.5; }
     } else if(['CB','SB','WB'].includes(p.slotPos)){
-      const dB = getSkillLevel(p.skills,'予測')*0.45 + getSkillLevel(p.skills,'パスカット')*0.4 + getSkillLevel(p.skills,'ブロック')*0.4 + getSkillLevel(p.skills,'空中要塞')*0.4 + getSkillLevel(p.skills,'ブルーザー')*0.35;
-      dS+=eff+dB; dN++;
+      dS+=eff; dN++;
+      defSk += pw('予測')*1.65 + pw('パスカット')*1.25 + pw('ブロック')*1.65 + pw('空中要塞')*1.75 + pw('ブルーザー')*1.60 + pw('容赦なし')*0.90;
+      midSk += pw('予測')*0.40 + pw('パスカット')*0.80 + pw('ブルーザー')*0.35 + pw('ロブの達人')*0.65 + pw('大胆なパス')*0.30 + pw('容赦なし')*0.65;
+      attSk += pw('大胆なパス')*0.60 + pw('ロブの達人')*0.45;
+      if(mTac.press==='high'){ const rel=pw('容赦なし'); midSk+=rel*0.25; defSk+=rel*0.25; }
     } else if(['DMF','CMF','SM','OMF'].includes(p.slotPos)){
-      const mB = getSkillLevel(p.skills,'ティキタカ')*0.45 + getSkillLevel(p.skills,'鋭いパス')*0.4 + getSkillLevel(p.skills,'ロブの達人')*0.35 + getSkillLevel(p.skills,'シールド')*0.4 + getSkillLevel(p.skills,'パスカット')*0.35 + getSkillLevel(p.skills,'容赦なし')*0.35 + getSkillLevel(p.skills,'独創')*0.4;
-      mS+=eff+mB; mN++;
+      mS+=eff; mN++;
+      const rel=pw('容赦なし');
+      midSk += pw('鋭いパス')*0.65 + pw('ティキタカ')*1.05 + pw('ロブの達人')*0.75 + pw('大胆なパス')*0.40 + pw('独創')*0.60 + pw('シールド')*0.95 + rel*0.80 + pw('パスカット')*0.85 + (pw('予測')+pw('ブルーザー')+pw('ブロック')+pw('空中要塞'))*0.35 + (pw('テクニカル')+pw('迅速')+pw('トラッパー'))*0.45;
+      attSk += pw('鋭いパス')*0.55 + pw('ティキタカ')*0.30 + pw('ロブの達人')*0.45 + pw('大胆なパス')*0.70 + pw('独創')*0.60 + pw('シールド')*0.35 + (pw('テクニカル')+pw('迅速')+pw('トラッパー'))*0.65 + (pw('高精度')+pw('パワーシュート')+pw('精密ヘディング')+pw('セッター')+pw('ゲームチェンジャー'))*0.55;
+      defSk += rel*0.70 + pw('パスカット')*0.80 + (pw('予測')+pw('ブルーザー')+pw('ブロック')+pw('空中要塞'))*1.0;
+      if(mTac.press==='high'&&rel){ midSk+=rel*0.35; defSk+=rel*0.30; }
+      if(isClutch) attSk+=pw('ゲームチェンジャー')*0.55;
     } else {
-      const aB = getSkillLevel(p.skills,'テクニカル')*0.45 + getSkillLevel(p.skills,'迅速')*0.45 + getSkillLevel(p.skills,'トラッパー')*0.4 + getSkillLevel(p.skills,'独創')*0.35 + getSkillLevel(p.skills,'高精度')*0.35;
-      aS+=eff+aB; aN++;
+      aS+=eff; aN++;
+      const rel=pw('容赦なし');
+      attSk += pw('高精度')*0.65 + pw('パワーシュート')*0.70 + pw('精密ヘディング')*0.70 + pw('セッター')*0.65 + pw('ゲームチェンジャー')*0.60 + pw('テクニカル')*0.70 + pw('迅速')*0.75 + pw('トラッパー')*0.70 + pw('大胆なパス')*0.65 + (pw('独創')+pw('鋭いパス')+pw('ティキタカ')+pw('シールド')+rel)*0.50;
+      midSk += pw('セッター')*0.25 + pw('テクニカル')*0.40 + pw('迅速')*0.25 + pw('トラッパー')*0.35 + pw('大胆なパス')*0.40 + (pw('独創')+pw('鋭いパス')+pw('ティキタカ')+pw('シールド')+rel)*0.40;
+      if(isClutch) attSk+=pw('ゲームチェンジャー')*0.95;
+      if(mTac.press==='high'&&rel){ midSk+=rel*0.30; defSk+=rel*0.25; }
     }
   }
-  const relPow = Math.min(4, xi.reduce((s,p)=>s+getSkillLevel(p.skills,'容赦なし'),0));
-  const pSyn = mTac.press==='high'?relPow*0.25:relPow*0.1;
   const t = calcTacMod(mTac,oTac,ment);
-  return { att:(aN?aS/aN:70)+t.att, mid:(mN?mS/mN:70)+t.mid+pSyn, def:(dN?dS/dN:70)+t.def+pSyn*0.6, gk, sd:t.sd };
+  return {
+    att:(aN?aS/aN:70)+t.att+softCap(attSk,5.5,9.0),
+    mid:(mN?mS/mN:70)+t.mid+softCap(midSk,5.5,9.0),
+    def:(dN?dS/dN:70)+t.def+softCap(defSk,5.5,9.0),
+    gk:gk+softCap(gkSk,6.0,9.5),
+    sd:t.sd
+  };
 }
 const HL_TAGS = {
   wing_cross:'サイド突破', counter:'高速カウンター', center_combo:'中央崩し',
@@ -1326,13 +1406,13 @@ function execSub(M, side, outI, inI, nowMs=0){
   const prevApt = getAptMul(aptTarget, inP.slotPos);
   const nextApt = getAptMul(aptTarget, outP.slotPos);
   inP.ovr = Math.round(inP.ovr * (nextApt / Math.max(0.01, prevApt)) * 10) / 10;
-  inP.slotPos=outP.slotPos; inP.subBonus=(M.minute>=55&&inP.skills.includes('スーパーサブ'))?1.07:1;
+  inP.slotPos=outP.slotPos; inP.subBonus=(M.minute>=55&&inP.skills.includes('スーパーサブ'))?1.11:1;
   so.push(outP); xi[outI]=inP;
   if(side==='home') M.hSubsLeft--; else M.aSubsLeft--;
   const cName = side==='home'?M.homeName:M.awayName;
-  pushMatchLog(M,'sub',`[${cName}] 選手交代：${outP.name} → ${inP.name}${inP.subBonus>1?'（⚡スーパーサブ発動！）':''}`,side);
+  pushMatchLog(M,'sub',`[${cName}] 選手交代：${outP.name} → ${inP.name}${inP.subBonus>1?'（スーパーサブ発動）':''}`,side);
   if(nowMs>0){
-    M.lastBanner = { text:`🔄 交代 ${inP.name} IN`, sub:`${cName}（OUT: ${outP.name}）`, tone:'sub', color:side==='home'?M.homeColor:M.awayColor, untilMs:nowMs+1350 };
+    M.lastBanner = { text:`SUB ${inP.name} IN`, sub:`${cName}（OUT: ${outP.name}）`, tone:'sub', color:side==='home'?M.homeColor:M.awayColor, untilMs:nowMs+1350 };
   }
   return true;
 }
@@ -1358,6 +1438,20 @@ function findSlotIdx(xi, poses, exc=-1){
   const fb=xi.map((_,i)=>i).filter(i=>i!==0&&i!==exc);
   return fb.length?pick(fb):Math.min(0,Math.max(0,xi.length-1));
 }
+function findSlotIdxWeighted(xi, poses, prefSkills, exc=-1){
+  const c=[];
+  for(let i=0;i<xi.length;i++){
+    if(i===exc||!poses.includes(xi[i].slotPos)) continue;
+    let w=1;
+    for(const sk of prefSkills) w+=0.35*getSkillPower(xi[i].skills,sk);
+    c.push({i,w});
+  }
+  if(!c.length) return findSlotIdx(xi,poses,exc);
+  const tot=c.reduce((s,o)=>s+o.w,0);
+  let r=Math.random()*tot;
+  for(const o of c){ r-=o.w; if(r<=0) return o.i; }
+  return c[c.length-1].i;
+}
 function stepMatch(M, userSide, nowMs=0, opts={}){
   if(M.finished) return;
   if(!M.hXI.length || !M.aXI.length){ M.finished=true; return; }
@@ -1372,9 +1466,9 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
   M.activeHighlight = null;
 
   const hMent=M.hMentality||'balanced', aMent=M.aMentality||'balanced';
-  const hR=calcLineRatings(M.hXI,M.hTac,M.aTac,hMent), aR=calcLineRatings(M.aXI,M.aTac,M.hTac,aMent);
-  for(const p of M.hXI){ p.minutesPlayed++; const rl=getSkillLevel(p.skills,'容赦なし'); const sv=rl===2?0.72:rl===1?0.84:1; const d=(0.38+(100-p.attributes.stamina)*0.0055)*hR.sd*sv; p.staminaNow=Math.max(8,p.staminaNow-(p.slotPos==='GK'?d*0.25:d)); }
-  for(const p of M.aXI){ p.minutesPlayed++; const rl=getSkillLevel(p.skills,'容赦なし'); const sv=rl===2?0.72:rl===1?0.84:1; const d=(0.38+(100-p.attributes.stamina)*0.0055)*aR.sd*sv; p.staminaNow=Math.max(8,p.staminaNow-(p.slotPos==='GK'?d*0.25:d)); }
+  const hR=calcLineRatings(M.hXI,M.hTac,M.aTac,hMent,true,M.minute,M.hGoals-M.aGoals), aR=calcLineRatings(M.aXI,M.aTac,M.hTac,aMent,false,M.minute,M.aGoals-M.hGoals);
+  for(const p of M.hXI){ p.minutesPlayed++; const rl=getSkillLevel(p.skills,'容赦なし'); const ir=p.skills.includes('鉄人')?0.90:1; const sv=(rl===2?0.58:rl===1?0.78:1)*ir; const d=(0.38+(100-p.attributes.stamina)*0.0055)*hR.sd*sv; p.staminaNow=Math.max(8,p.staminaNow-(p.slotPos==='GK'?d*0.25:d)); }
+  for(const p of M.aXI){ p.minutesPlayed++; const rl=getSkillLevel(p.skills,'容赦なし'); const ir=p.skills.includes('鉄人')?0.90:1; const sv=(rl===2?0.58:rl===1?0.78:1)*ir; const d=(0.38+(100-p.attributes.stamina)*0.0055)*aR.sd*sv; p.staminaNow=Math.max(8,p.staminaNow-(p.slotPos==='GK'?d*0.25:d)); }
 
   if(M.minute===63||M.minute===74||M.minute===82){
     if('home'!==userSide) trySmartAutoSub(M,'home',nowMs,72);
@@ -1399,10 +1493,10 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
   const hAdv = isHome?MATCH_PARAMS.homeBoost:-MATCH_PARAMS.homeBoost;
   const dir = isHome?1:-1, goalX = isHome?99.5:0.5, boxX = isHome?88:12;
 
-  const shooterIdx = findSlotIdx(atkXI,['CF','WG','OMF','SM']);
-  const assisterIdx = findSlotIdx(atkXI,['OMF','WG','SM','CMF','SB','WB','DMF'],shooterIdx);
-  const builderIdx = findSlotIdx(atkXI,['CB','DMF','SB','CMF'],assisterIdx);
-  const defIdx = findSlotIdx(defXI,['CB','DMF','SB','WB']);
+  const shooterIdx = findSlotIdxWeighted(atkXI,['CF','WG','OMF','SM'],['高精度','パワーシュート','精密ヘディング','セッター','ゲームチェンジャー','迅速','トラッパー','テクニカル']);
+  const assisterIdx = findSlotIdxWeighted(atkXI,['OMF','WG','SM','CMF','SB','WB','DMF'],['鋭いパス','ティキタカ','大胆なパス','独創','セッター','テクニカル'],shooterIdx);
+  const builderIdx = findSlotIdxWeighted(atkXI,['CB','DMF','SB','CMF'],['ロブの達人','ティキタカ','シールド','容赦なし'],assisterIdx);
+  const defIdx = findSlotIdxWeighted(defXI,['CB','DMF','SB','WB'],['予測','パスカット','ブロック','空中要塞','ブルーザー']);
   const shooter=atkXI[shooterIdx]||atkXI[0], assister=atkXI[assisterIdx]||atkXI[0], builder=atkXI[builderIdx]||atkXI[0], defender=defXI[defIdx]||defXI[0], gk=defXI[0];
 
   const seq=[];
@@ -1450,37 +1544,40 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
     const hasSet = getSkillLevel(shooter?.skills,'セッター')>0 || getSkillLevel(assister?.skills,'セッター')>0;
 
     let pat = 'combo';
-    if((sq<=0.09 && rPat<0.6) || (hasLng && sq<=0.11 && rPat<0.45)) pat='longshot';
-    else if(rPat<(hasSet?0.16:0.13)) pat='corner';
-    else if(rPat<(hasSet?0.25:0.21)) pat='fk';
-    else if(tac.attack==='long_counter'||((tac.attack==='short_counter'||hasCnt)&&rPat<0.54)) pat='counter';
-    else if(tac.route==='wings'||(hasCrs&&rPat<0.64)||rPat<0.50) pat='cross';
+    if((sq<=0.09 && rPat<0.6) || (hasLng && sq<=0.115 && rPat<0.50)) pat='longshot';
+    else if(rPat<(hasSet?0.18:0.13)) pat='corner';
+    else if(rPat<(hasSet?0.28:0.21)) pat='fk';
+    else if(tac.attack==='long_counter'||((tac.attack==='short_counter'||tac.build==='direct'||hasCnt)&&rPat<0.56)) pat='counter';
+    else if(tac.route==='wings'||(hasCrs&&rPat<0.66)||(tac.build==='direct'&&rPat<0.60)||rPat<0.50) pat='cross';
     const hlPat = pat==='cross'?'wing_cross':pat==='combo'?'center_combo':pat;
 
     let sb=0, goldAtkTag='', goldDefTag='';
-    const addAtk=(nm,lv,w)=>{ if(!lv)return; sb+=lv*w; if(lv===2&&!goldAtkTag) goldAtkTag=`${nm}＋`; };
-    const addDef=(nm,lv,w)=>{ if(!lv)return; sb-=lv*w; if(lv===2&&!goldDefTag) goldDefTag=`${nm}＋`; };
-    if(pat!=='longshot'&&pat!=='fk') addAtk('高精度',getSkillLevel(shooter?.skills,'高精度'),2.2);
-    if(pat==='longshot') addAtk('パワーシュート',getSkillLevel(shooter?.skills,'パワーシュート'),2.8);
-    if(pat==='cross'||pat==='corner') addAtk('精密ヘディング',getSkillLevel(shooter?.skills,'精密ヘディング'),2.6);
-    if(pat==='fk'||pat==='corner'){ addAtk('セッター',getSkillLevel(shooter?.skills,'セッター'),2.8); if(pat==='corner') addAtk('セッター',getSkillLevel(assister?.skills,'セッター'),2.0); }
-    if(M.minute>=75&&Math.abs(M.hGoals-M.aGoals)<=1) addAtk('ゲームチェンジャー',getSkillLevel(shooter?.skills,'ゲームチェンジャー'),2.6);
-    else if(sq>=0.13) addAtk('ゲームチェンジャー',getSkillLevel(shooter?.skills,'ゲームチェンジャー'),1.0);
-    if(pat==='counter'){ addAtk('鋭いパス',getSkillLevel(assister?.skills,'鋭いパス'),2.0); addAtk('迅速',getSkillLevel(shooter?.skills,'迅速'),1.8); addAtk('遠方スロー',getSkillLevel(atkGK?.skills,'遠方スロー'),1.3); }
-    if(pat==='cross') addAtk('大胆なパス',getSkillLevel(assister?.skills,'大胆なパス'),2.1);
-    if(pat==='combo'){ addAtk('ティキタカ',getSkillLevel(assister?.skills,'ティキタカ'),1.6); addAtk('独創',getSkillLevel(assister?.skills,'独創'),2.0); addAtk('トラッパー',getSkillLevel(shooter?.skills,'トラッパー'),1.5); addAtk('テクニカル',getSkillLevel(shooter?.skills,'テクニカル'),1.5); }
-    addAtk('ロブの達人',getSkillLevel(builder?.skills,'ロブの達人'),0.9);
-    addAtk('シールド',getSkillLevel(shooter?.skills,'シールド'),0.9);
+    const addAtk=(nm,lv,w)=>{ if(!lv)return; sb+=(lv===2?2.8:1.0)*w; if(lv===2&&!goldAtkTag) goldAtkTag=toPlusSkill(nm); };
+    const addDef=(nm,lv,w)=>{ if(!lv)return; sb-=(lv===2?2.8:1.0)*w; if(lv===2&&!goldDefTag) goldDefTag=toPlusSkill(nm); };
+    if(pat!=='longshot'&&pat!=='fk') addAtk('高精度',getSkillLevel(shooter?.skills,'高精度'),5.5);
+    if(pat==='longshot') addAtk('パワーシュート',getSkillLevel(shooter?.skills,'パワーシュート'),9.5);
+    else addAtk('パワーシュート',getSkillLevel(shooter?.skills,'パワーシュート'),2.2);
+    if(pat==='cross'||pat==='corner') addAtk('精密ヘディング',getSkillLevel(shooter?.skills,'精密ヘディング'),8.5);
+    if(pat==='fk'||pat==='corner'){ addAtk('セッター',getSkillLevel(shooter?.skills,'セッター'),10.5); if(pat==='corner') addAtk('セッター',getSkillLevel(assister?.skills,'セッター'),10.5); }
+    if(M.minute>=75&&Math.abs(M.hGoals-M.aGoals)<=1) addAtk('ゲームチェンジャー',getSkillLevel(shooter?.skills,'ゲームチェンジャー'),9.0);
+    else if(sq>=0.12) addAtk('ゲームチェンジャー',getSkillLevel(shooter?.skills,'ゲームチェンジャー'),3.5);
+    if(pat==='counter'){ addAtk('鋭いパス',getSkillLevel(assister?.skills,'鋭いパス'),7.0); addAtk('迅速',getSkillLevel(shooter?.skills,'迅速'),6.5); addAtk('遠方スロー',getSkillLevel(atkGK?.skills,'遠方スロー'),5.5); addAtk('独創',getSkillLevel(assister?.skills,'独創'),6.5); addAtk('トラッパー',getSkillLevel(shooter?.skills,'トラッパー'),5.0); }
+    if(pat==='cross'||pat==='corner'){ addAtk('大胆なパス',getSkillLevel(assister?.skills,'大胆なパス'),7.5); addAtk('迅速',getSkillLevel(shooter?.skills,'迅速'),2.5); addAtk('トラッパー',getSkillLevel(shooter?.skills,'トラッパー'),5.0); addAtk('テクニカル',getSkillLevel(shooter?.skills,'テクニカル'),5.0); }
+    if(pat==='combo'){ addAtk('鋭いパス',getSkillLevel(assister?.skills,'鋭いパス'),2.5); addAtk('ティキタカ',getSkillLevel(assister?.skills,'ティキタカ'),5.5); addAtk('独創',getSkillLevel(assister?.skills,'独創'),6.5); addAtk('トラッパー',getSkillLevel(shooter?.skills,'トラッパー'),5.0); addAtk('テクニカル',getSkillLevel(shooter?.skills,'テクニカル'),5.0); }
+    addAtk('ロブの達人',getSkillLevel(builder?.skills,'ロブの達人'),(pat==='counter'||pat==='cross')?6.5:3.5);
+    if(pat!=='fk'&&pat!=='corner') addAtk('シールド',getSkillLevel(shooter?.skills,'シールド'),4.5);
 
-    addDef('ブロック',getSkillLevel(defender?.skills,'ブロック'),1.8);
-    if(pat==='cross'||pat==='corner'){ addDef('空中要塞',getSkillLevel(defender?.skills,'空中要塞'),2.2); addDef('クロス対応',getSkillLevel(gk?.skills,'クロス対応'),2.4); }
-    if(pat==='counter'||sq>0.13) addDef('1v1接近戦',getSkillLevel(gk?.skills,'1v1接近戦'),2.4);
-    addDef('守護神',getSkillLevel(gk?.skills,'守護神'),(pat==='longshot'||pat==='fk')?2.6:1.4);
-    addDef('予測',getSkillLevel(defender?.skills,'予測'),1.2);
-    addDef('ブルーザー',getSkillLevel(defender?.skills,'ブルーザー'),1.1);
-    addDef('パスカット',getSkillLevel(defender?.skills,'パスカット'),1.0);
+    addDef('ブロック',getSkillLevel(defender?.skills,'ブロック'),6.0);
+    if(pat==='cross'||pat==='corner'){ addDef('空中要塞',getSkillLevel(defender?.skills,'空中要塞'),8.5); addDef('クロス対応',getSkillLevel(gk?.skills,'クロス対応'),9.0); }
+    else { addDef('空中要塞',getSkillLevel(defender?.skills,'空中要塞'),2.0); addDef('クロス対応',getSkillLevel(gk?.skills,'クロス対応'),1.8); }
+    if(pat==='counter'||sq>0.12) addDef('1v1接近戦',getSkillLevel(gk?.skills,'1v1接近戦'),8.0);
+    else addDef('1v1接近戦',getSkillLevel(gk?.skills,'1v1接近戦'),2.0);
+    addDef('守護神',getSkillLevel(gk?.skills,'守護神'),(pat==='longshot'||pat==='fk')?8.5:5.0);
+    addDef('予測',getSkillLevel(defender?.skills,'予測'),4.5);
+    addDef('ブルーザー',getSkillLevel(defender?.skills,'ブルーザー'),4.2);
+    addDef('パスカット',getSkillLevel(defender?.skills,'パスカット'),4.2);
 
-    const isGoal = Math.random() < Math.min(0.62, sq*Math.exp(MATCH_PARAMS.gkSlope*(atkR.att+sb+hAdv*0.4-defR.gk)));
+    const isGoal = Math.random() < Math.min(0.65, sq*Math.exp(MATCH_PARAMS.gkSlope*(atkR.att+sb+hAdv*0.4-defR.gk)));
     const isOn = isGoal || Math.random()<0.42;
     const isWood = !isGoal && !isOn && Math.random()<0.18;
 
@@ -1532,7 +1629,7 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
       seq.push({x:isHome?100.5:-0.5,y:tGY,loft:(pat==='longshot'||pat==='fk')?9:4,kind:'shot',side:atkSide,playerIdx:shooterIdx,playerName:shooter.name});
       bx=isHome?99:1; by=tGY;
       const drama = M.minute>90?'劇的アディショナルタイム弾!! ':(M.minute>=85&&Math.abs(M.hGoals-M.aGoals)<=1)?'土壇場の決勝級ゴール!! ':'';
-      const gTag = goldAtkTag ? `【★${goldAtkTag}】` : '';
+      const gTag = goldAtkTag ? `【${goldAtkTag}】` : '';
       const gTxt = pat==='corner'?`${drama}${gTag}GOAL!! [${atkName}] ${assister.name}のコーナーキックに${shooter.name}が頭で叩き込んだ！`
         :pat==='fk'?`${drama}${gTag}GOAL!! [${atkName}] ${shooter.name}の直接フリーキックが鮮やかにネットへ突き刺さる！`
         :pat==='cross'?`${drama}${gTag}GOAL!! [${atkName}] ${assister.name}のピンポイントクロスに${shooter.name}が合わせてゴール！`
@@ -1540,7 +1637,7 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
         :pat==='longshot'?`${drama}${gTag}GOAL!! [${atkName}] ${shooter.name}がエリア外から豪快なミドルシュートを突き刺した！`
         :`${drama}${gTag}GOAL!! [${atkName}] 華麗なパスワーク！${assister.name}のラストパスから${shooter.name}が決めた！`;
       pushMatchLog(M,'goal',gTxt,atkSide);
-      const gBan={text:`⚽ GOAL!! ${shooter.name}`,sub:goldAtkTag?`★${goldAtkTag} 発動｜${hasAst?`${atkName}（A：${assister.name}）`:atkName}`:hasAst?`${atkName}（アシスト：${assister.name}）`:atkName,tone:'goal',color:atkColor};
+      const gBan={text:`GOAL!! ${shooter.name}`,sub:goldAtkTag?`${goldAtkTag} 発動｜${hasAst?`${atkName}（A：${assister.name}）`:atkName}`:hasAst?`${atkName}（アシスト：${assister.name}）`:atkName,tone:'goal',color:atkColor};
       if(nowMs>0){ activeBanner={...gBan,untilMs:nowMs+1500}; triggerHighlight(hlPat,'goal',tGY,gTxt,gBan); }
     } else if(isOn){
       gk.saves++; gk.rating=Math.min(9.6,gk.rating+0.34); shooter.rating=Math.min(9.2,shooter.rating+0.12);
@@ -1549,12 +1646,12 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
       seq.push({x:rX,y:rY,loft:8,kind:'save',side:defSide,playerIdx:0,playerName:gk.name});
       bx=rX; by=rY;
       if(xg>=0.09||pat==='counter'||pat==='fk'||pat==='corner'){
-        const gdTag = goldDefTag ? `【★${goldDefTag}】` : '';
+        const gdTag = goldDefTag ? `【${goldDefTag}】` : '';
         const sTxt = pat==='fk'?`${gdTag}スーパーセーブ！${shooter.name}の直接FKをGK ${gk.name}が指先で弾き出す！`
           :pat==='counter'?`${gdTag}1対1を阻止！抜け出した${shooter.name}のシュートをGK ${gk.name}が身体を張って防ぐ！`
           :`${gdTag}ビッグセーブ！${shooter.name}の強烈なシュートをGK ${gk.name}が横っ飛びでセーブ！`;
         pushMatchLog(M,'save',sTxt,defSide);
-        const sBan={text:`🧤 BIG SAVE! ${gk.name}`,sub:goldDefTag?`★${goldDefTag} 発動｜${shooter.name}の決定機を阻止`:`${shooter.name}の決定機を阻止`,tone:'save',color:defSide==='home'?M.homeColor:M.awayColor};
+        const sBan={text:`BIG SAVE! ${gk.name}`,sub:goldDefTag?`${goldDefTag} 発動｜${shooter.name}の決定機を阻止`:`${shooter.name}の決定機を阻止`,tone:'save',color:defSide==='home'?M.homeColor:M.awayColor};
         if(nowMs>0){ activeBanner={...sBan,untilMs:nowMs+1150}; triggerHighlight(hlPat,'save',tGY,sTxt,sBan); }
       } else M.headline=`${shooter.name}のシュートはGK ${gk.name}が確実にキャッチ。`;
     } else if(isWood){
@@ -1564,7 +1661,7 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
       bx=bX; by=bY; shooter.rating=Math.min(9.0,shooter.rating+0.1);
       const pTxt=`ポスト直撃!! ${shooter.name}の渾身のシュートは惜しくも枠に嫌われた！`;
       pushMatchLog(M,'woodwork',pTxt,atkSide);
-      const pBan={text:`💥 POST!! 惜しい！`,sub:`${shooter.name}のシュートが枠を直撃`,tone:'post',color:atkColor};
+      const pBan={text:`POST!! 惜しい！`,sub:`${shooter.name}のシュートが枠を直撃`,tone:'post',color:atkColor};
       if(nowMs>0){ activeBanner={...pBan,untilMs:nowMs+1150}; triggerHighlight(hlPat,'woodwork',tGY,pTxt,pBan); }
     } else {
       seq.push({x:goalX,y:tGY,loft:7,kind:'shot',side:atkSide,playerIdx:shooterIdx,playerName:shooter.name});
@@ -1598,8 +1695,8 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
       seq.push({x:p1.x,y:p1.y,kind:'pass',side:atkSide,playerIdx:builderIdx,playerName:builder.name});
       seq.push({x:fX,y:fY,kind:'dribble',side:atkSide,playerIdx:assisterIdx,playerName:assister.name});
       bx=fX; by=fY;
-      pushMatchLog(M,'card',`🟨 イエローカード！${defName}の${defender.name}が${assister.name}の突破をファウルで止め警告を受ける。`,defSide);
-      if(nowMs>0) activeBanner={text:'🟨 YELLOW CARD',sub:`${defName} ${defender.name}`,tone:'card',color:'#eab308',untilMs:nowMs+1100};
+      pushMatchLog(M,'card',`警告：${defName}の${defender.name}が${assister.name}の突破をファウルで止めイエローカード。`,defSide);
+      if(nowMs>0) activeBanner={text:'YELLOW CARD',sub:`${defName} ${defender.name}`,tone:'card',color:'#eab308',untilMs:nowMs+1100};
     } else if(ev<0.34){
       phase='wing';
       const wY=wingSign<0?13:87, wX1=isHome?54+Math.random()*14:46-Math.random()*14, wX2=isHome?Math.min(86,wX1+16):Math.max(14,wX1-16);
@@ -1703,7 +1800,7 @@ function developWeekly(p, club, mins, rating, season, round, isOwn, news){
         p.skills = normalizeSkills([...p.skills.filter(s=>baseSkillName(s)!==tg), pn]);
         evolvedPlus = pn;
       }
-      if(isOwn) news.push({id:uid('n'),season,round,title:evolvedPlus?`⚡ ${p.name} がブレイク覚醒＆「${evolvedPlus}」開眼！`:`⚡ ${p.name} がブレイク覚醒！`,detail:evolvedPlus?`連続好パフォーマンスにより殻を破り、レアスキル「${evolvedPlus}」を会得！飛躍的な成長期に入ります。`:`連続好パフォーマンスにより殻を破りました！潜在能力の壁を超え、飛躍的な成長期に入ります。`});
+      if(isOwn) news.push({id:uid('n'),season,round,title:evolvedPlus?`${p.name} がブレイク覚醒＆「${evolvedPlus}」開眼！`:`${p.name} がブレイク覚醒！`,detail:evolvedPlus?`連続好パフォーマンスにより殻を破り、レアスキル「${evolvedPlus}」を会得！飛躍的な成長期に入ります。`:`連続好パフォーマンスにより殻を破りました！潜在能力の壁を超え、飛躍的な成長期に入ります。`});
     }
   }
   const decStart = ({early:26,standard:30,late:34,persistent:33,genius:31}[p.growthType]||30)+(p.mainPosition==='GK'?3:0);
@@ -1784,7 +1881,7 @@ function commitRound(G, userMatch){
     if(ms.weeksLeft<=0){
       const cnt = myClub.facilities.youthLv>=4?3:2;
       for(let i=0;i<cnt;i++) next.academyProspects.unshift(generateAcademyProspect(myClub,ms.region,ms.style,next.round));
-      news.push({id:uid('n'),season:next.season,round:next.round,title:`🎓 アカデミースカウト報告（原石${cnt}名発掘）`,detail:`${REGIONS[ms.region].name}から新レポートが届きました。`});
+      news.push({id:uid('n'),season:next.season,round:next.round,title:`アカデミースカウト報告（原石${cnt}名発掘）`,detail:`${REGIONS[ms.region].name}から新レポートが届きました。`});
     } else remMissions.push(ms);
   }
   next.academyMissions = remMissions;
@@ -1839,7 +1936,7 @@ function commitRound(G, userMatch){
       if(buyer){
         const fee = Math.max(1, Math.round(estValueM(tg)*(0.90+Math.random()*0.55)*10)/10);
         next.incomingOffers.unshift({id:uid('off'),playerId:tg.id,fromClubId:buyer.id,fromClubName:buyer.name,offerEurM:fee});
-        news.push({id:uid('n'),season:next.season,round:next.round,title:`💰 移籍オファー：${tg.name} に ${fmtMoney(fee)}！`,detail:`${buyer.name}から獲得打診が来ています。`});
+        news.push({id:uid('n'),season:next.season,round:next.round,title:`移籍オファー：${tg.name} に ${fmtMoney(fee)}！`,detail:`${buyer.name}から獲得打診が来ています。`});
       }
     }
   }
@@ -1930,7 +2027,7 @@ function proceedNextSeason(G){
     next.clubs[id].budgetEurM=Math.round((next.clubs[id].budgetEurM+65)*10)/10;
     next.clubs[id].baseOvr=clamp(Math.round((next.clubs[id].baseOvr+0.8)*10)/10,65,85);
   }
-  if(pro.includes(myId)) news.push({id:uid('n'),season:s+1,round:1,title:`🎉 1部リーグ昇格＆放映権ボーナス ${fmtMoney(65,true)}！`,detail:`強化予算 ${fmtMoney(next.clubs[myId].budgetEurM)} で強豪クラブに挑めます！`});
+  if(pro.includes(myId)) news.push({id:uid('n'),season:s+1,round:1,title:`1部リーグ昇格＆放映権ボーナス ${fmtMoney(65,true)}！`,detail:`強化予算 ${fmtMoney(next.clubs[myId].budgetEurM)} で強豪クラブに挑めます！`});
 
   // メンタリング継承・進化（師弟で増える分は上限なし・継承率は現行の約半分）
   sanitizeMentoringPairs(next);
@@ -1941,26 +2038,27 @@ function proceedNextSeason(G){
       const opts = getInheritableSkillOptions(m.skills, y.skills);
       if(opts.length){
         const samePos = m.mainPosition===y.mainPosition || (['CB','SB','WB'].includes(m.mainPosition)&&['CB','SB','WB'].includes(y.mainPosition)) || (['DMF','CMF','OMF','SM'].includes(m.mainPosition)&&['DMF','CMF','OMF','SM'].includes(y.mainPosition)) || (['CF','WG'].includes(m.mainPosition)&&['CF','WG'].includes(y.mainPosition));
-        const baseRate = samePos ? 0.20 : 0.16;
         const chosen = pick(opts);
-        const rate = chosen.kind==='upgrade_plus' ? baseRate*0.78 : baseRate;
+        const rate = getMentoringInheritRate(chosen.kind, samePos);
         if(Math.random() < rate){
-          const res = applyInheritedSkill(y.skills, chosen, Math.random());
+          const res = applyInheritedSkill(y.skills, chosen);
           y.skills = res.nextSkills;
-          const title = res.upgraded ? `✨ 師弟進化：${y.name}がレアスキル「${res.gainedSkill}」へ昇格！`
-            : res.directPlus ? `✨ 師弟開眼：${y.name}がレアスキル「${res.gainedSkill}」を一挙習得！`
-            : `師弟継承：${y.name}が「${res.gainedSkill}」を習得！`;
-          const detail = res.upgraded ? `${m.name}の指導により得意スキルが上位版（金＋）へ進化しました。` : `${m.name}からの指導が結実しました。`;
+          const title = res.upgraded ? `師弟進化：${y.name}がレアスキル「${res.gainedSkill}」へ昇格`
+            : res.directPlus ? `師弟開眼：${y.name}がレアスキル「${res.gainedSkill}」を直接継承`
+            : `師弟継承：${y.name}が「${res.gainedSkill}」を習得`;
+          const detail = res.upgraded ? `${m.name}からの指導により下位スキル「${chosen.baseName}」が金色のレアスキルへ昇華しました。`
+            : res.directPlus ? `${m.name}からの直接指導により稀少な金色のレアスキルを受け継ぎました。`
+            : `${m.name}からの指導が結実しました。`;
           news.push({id:uid('n'),season:s+1,round:1,title,detail});
         }
       }
     }
   }
-  // レンタル帰還・加齢・レア金＋世代循環・引退
+  // レンタル帰還・加齢・レア(金)世代循環・引退
   const retiredList = [];
   for(const p of Object.values(next.players)){
     if(p.clubId===myId && p.isLoanedOut){
-      news.push({id:uid('n'),season:s+1,round:1,title:`✈️ レンタル帰還：${p.name}（OVR ${Math.round(p.ovr)}）`,detail:`武者修行先で ${p.loanApps}試 ${p.loanGoals}G を記録して帰還！`});
+      news.push({id:uid('n'),season:s+1,round:1,title:`レンタル帰還：${p.name}（OVR ${Math.round(p.ovr)}）`,detail:`武者修行先で ${p.loanApps}試 ${p.loanGoals}G を記録して帰還！`});
       p.isLoanedOut=false; p.loanApps=0; p.loanGoals=0; p.loanRatingSum=0;
     }
     p.history.push({season:s,div:next.clubs[p.clubId]?.division||'D2',ovr:p.ovr,apps:p.seasonApps,goals:p.seasonGoals,assists:p.seasonAssists});
@@ -1991,7 +2089,7 @@ function proceedNextSeason(G){
           }
         }
         if(gained && p.clubId===myId){
-          news.push({id:uid('n'),season:s+1,round:1,title:`🌟 ワールドクラス開眼：${p.name} が「${gained}」を会得！`,detail:`トップレベルでの活躍を経て、希少なレアスキルを自分のものにしました。`});
+          news.push({id:uid('n'),season:s+1,round:1,title:`ワールドクラス開眼：${p.name} が「${gained}」を会得！`,detail:`トップレベルでの活躍を経て、希少なレアスキルを自分のものにしました。`});
         }
       }
     }
@@ -2013,7 +2111,7 @@ function proceedNextSeason(G){
   for(const pair of (myClub.mentoringPairs||[])){
     const m=next.players[pair.mentorId], y=next.players[pair.menteeId];
     if(m && y && y.clubId===myId && y.age>=23){
-      news.push({id:uid('n'),season:s+1,round:1,title:`🎓 師弟卒業：${y.name} が23歳となりメンタリングを卒業`,detail:`${m.name} からの指導期間を修了しました。`});
+      news.push({id:uid('n'),season:s+1,round:1,title:`師弟卒業：${y.name} が23歳となりメンタリングを卒業`,detail:`${m.name} からの指導期間を修了しました。`});
     }
   }
 
@@ -2421,7 +2519,7 @@ function drawLivePitch(){
   if(hb){
     if(inClip && clip){
       hb.className='absolute top-2 left-2 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide shadow pointer-events-none';
-      hb.textContent=`🔴 HIGHLIGHT · ${clip.tag} (${clip.minuteText})`;
+      hb.innerHTML=`<span class="live-dot"></span><span>HIGHLIGHT · ${clip.tag} (${clip.minuteText})</span>`; hb.classList.add('inline-flex','items-center','gap-1.5');
     } else if(!M.finished && M.minute>0 && ui.matchWatchMode==='highlight'){
       hb.className='absolute top-2 left-2 px-2.5 py-1 rounded-full bg-slate-950/80 border border-slate-700 text-slate-200 text-[10px] font-semibold pointer-events-none';
       hb.textContent='⏩ 試合進行中（見どころで自動再生）';
@@ -2471,7 +2569,7 @@ function renderTitle(){
     ? clamp(Math.round((sel.budgetEurM / 320) * 100), 15, 100)
     : clamp(Math.round((sel.budgetEurM / 60) * 100), 15, 100);
   const starCount = sel.baseOvr>=82?5 : sel.baseOvr>=78.5?4.5 : sel.baseOvr>=75?4 : sel.baseOvr>=71.5?3.5 : sel.baseOvr>=68.5?3 : 2.5;
-  const starsText = '★'.repeat(Math.floor(starCount)) + (starCount%1 ? '☆' : '');
+  const starsHtml = renderStarsHtml(starCount);
   const animCls = ui.titleAnim || '';
   ui.titleAnim = '';
 
@@ -2504,7 +2602,7 @@ function renderTitle(){
           <div class="text-[10px] font-normal opacity-80">12クラブ</div>
         </button>
         <button data-tmode="CUSTOM" class="py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition ${ui.titleMode==='CUSTOM'?'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] shadow-sm':'bg-[var(--background)] border-[var(--border)] hover:bg-[var(--secondary)]'}">
-          <div>✨ 新クラブ創設</div>
+          <div class="inline-flex items-center gap-1 justify-center">${svgIcon('sparkles','w-3 h-3')}<span>新クラブ創設</span></div>
           <div class="text-[10px] font-normal opacity-80">ランダム生成</div>
         </button>
       </div>
@@ -2525,7 +2623,7 @@ function renderTitle(){
               <button data-cdiv="D2" class="px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${ui.customDiv==='D2'?'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]':'bg-[var(--background)] border-[var(--border)]'}">2部</button>
               <button data-cdiv="D1" class="px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${ui.customDiv==='D1'?'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]':'bg-[var(--background)] border-[var(--border)]'}">1部</button>
             </div>
-            <button id="act-reroll-club" class="px-3 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-black cursor-pointer shadow-sm active:scale-95">🎲 ランダム生成</button>
+            <button id="act-reroll-club" class="px-3 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-black cursor-pointer shadow-sm active:scale-95">${svgIcon('dice','w-3.5 h-3.5')} <span>ランダム生成</span></button>
           </div>` : ''}
 
           <div class="p-3 sm:p-4 space-y-2.5 sm:space-y-3">
@@ -2568,7 +2666,7 @@ function renderTitle(){
                 <div class="text-[10px] text-[var(--muted-foreground)]">チーム力</div>
                 <div class="flex items-baseline justify-between gap-1">
                   <span class="text-base font-black font-mono text-[var(--primary)]">${sel.baseOvr.toFixed(1)}</span>
-                  <span class="text-[10px] text-amber-500 font-bold">${starsText}</span>
+                  <span class="text-[10px] text-amber-500 font-bold">${starsHtml}</span>
                 </div>
                 <div class="h-1 rounded-full bar-bg overflow-hidden"><div class="h-full rounded-full" style="width:${ovrPct}%;background:var(--primary)"></div></div>
               </div>
@@ -2609,7 +2707,7 @@ function renderTitle(){
 
       <!-- 下部：このクラブで就任するボタン -->
       <button id="act-start" class="w-full py-3 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-black text-sm cursor-pointer shadow-md hover:opacity-95 transition active:scale-[0.99]">
-        ${isCustom ? `✨「${escHtml(sel.name)}」を創設して監督就任する →` : `このクラブで監督に就任する（${sel.name}） →`}
+        ${isCustom ? `${svgIcon('sparkles','w-4 h-4')} 「${escHtml(sel.name)}」を創設して監督就任する →` : `このクラブで監督に就任する（${sel.name}） →`}
       </button>
     </div>
   </div>`;
@@ -2656,8 +2754,8 @@ function renderHome(){
 
     ${d?`<div class="bg-[var(--card)] border border-[var(--primary)] rounded-lg p-3.5 space-y-2.5">
       <div class="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
-        <span class="font-bold text-sm text-[var(--primary)]">⚡ オート進行ダイジェスト（S${d.season} 第${d.fromRound}〜${d.toRound}節）</span>
-        <button id="act-close-digest" class="text-[var(--muted-foreground)] cursor-pointer">閉じる ✕</button>
+        <span class="font-bold text-sm text-[var(--primary)]">${svgIcon('zap','w-3.5 h-3.5')} オート進行ダイジェスト（S${d.season} 第${d.fromRound}〜${d.toRound}節）</span>
+        <button id="act-close-digest" class="text-[var(--muted-foreground)] cursor-pointer">閉じる ${svgIcon('x','w-3.5 h-3.5')}</button>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
         <div class="p-2.5 rounded bg-[var(--background)] border border-[var(--border)] font-mono">
@@ -2693,7 +2791,7 @@ function renderHome(){
       </div>
       <div class="pt-3 border-t border-[var(--border)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="font-bold text-[var(--primary)]">⚡ 高速オート進行：</span>
+          <span class="font-bold text-[var(--primary)]">${svgIcon('zap','w-3.5 h-3.5')} 高速オート進行：</span>
           <button data-autosim="1" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] font-semibold cursor-pointer">1節オート</button>
           <button data-autosim="5" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] font-semibold cursor-pointer">5節まとめてオート</button>
           <button data-autosim="22" class="px-3 py-1.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--primary)] font-bold cursor-pointer">シーズン終了まで一括オート (残${23-G.round}節)</button>
@@ -2708,7 +2806,7 @@ function renderHome(){
         <div>
           <div class="font-mono font-bold text-[var(--warning)]">SEASON ${G.season} FINISHED</div>
           <div class="text-lg font-black">最終順位：${c.division} ${rk}位（勝点 ${row.points}）</div>
-          ${grad18>0?`<button data-go="academy" class="text-[var(--warning)] underline mt-1 cursor-pointer">⚠ アカデミーに今季卒業となる18歳選手が${grad18}名います（昇格確認へ →）</button>`:''}
+          ${grad18>0?`<button data-go="academy" class="text-[var(--warning)] underline mt-1 cursor-pointer">${svgIcon('alert','w-3.5 h-3.5')} アカデミーに今季卒業となる18歳選手が${grad18}名います（昇格確認へ →）</button>`:''}
         </div>
         <button id="act-next-season" class="px-5 py-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">年次決算・昇降格してシーズン${G.season+1}開幕へ →</button>
       </div>
@@ -2750,7 +2848,7 @@ function renderAcademy(){
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-sm font-bold">🎓 クラブ・アカデミー（常設U-18育成センター）</h2>
+          <h2 class="text-sm font-bold">${svgIcon('graduation','w-4 h-4 text-emerald-400')} クラブ・アカデミー（常設U-18育成センター）</h2>
           <p class="text-[var(--muted-foreground)]">15〜18歳の原石をU-18で実戦育成。全員HG枠＆移籍金ゼロでいつでもトップ昇格可能。</p>
         </div>
         <div class="flex items-center gap-2">
@@ -2812,7 +2910,7 @@ function renderAcademy(){
         `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">${G.academyProspects.map(pr=>{
           const p=pr.player, hasGold=countPlusSkills(p.skills)>0;
           return `<div class="p-2.5 rounded bg-[var(--background)] border ${hasGold?'border-amber-400/70 shadow-[0_0_10px_rgba(251,191,36,0.16)]':'border-[var(--border)]'} space-y-1">
-            <div class="flex justify-between"><b><span class="font-mono text-[var(--primary)] mr-1">${p.mainPosition}</span>${p.name}${hasGold?' <span class="px-1 py-0.5 rounded bg-amber-500/25 border border-amber-400/70 text-amber-300 text-[10px] font-black">★稀代の逸材</span>':''}</b><span class="font-mono text-[var(--muted-foreground)]">${p.age}歳/${p.heightCm}cm</span></div>
+            <div class="flex justify-between"><b><span class="font-mono text-[var(--primary)] mr-1">${p.mainPosition}</span>${p.name}${hasGold?` <span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/70 text-amber-200 text-[10px] font-bold">${svgIcon('sparkles','w-2.5 h-2.5')} 稀代の逸材</span>`:''}</b><span class="font-mono text-[var(--muted-foreground)]">${p.age}歳/${p.heightCm}cm</span></div>
             <div class="font-mono flex justify-between"><span>推定OVR <b>${pr.estOvrMin}〜${pr.estOvrMax}</b></span><span class="text-[var(--warning)]">推定PA <b>${pr.estPaMin}〜${pr.estPaMax}</b></span></div>
             <div class="text-[var(--muted-foreground)]">${pr.scoutComment}</div>
             <div class="flex justify-between items-center pt-1">
@@ -2853,8 +2951,8 @@ function renderAcademy(){
                 ${p.mainPosition!=='GK'?`<div><select data-ac-conv="${p.id}" class="bg-[var(--background)] border border-[var(--border)] rounded px-1.5 py-0.5 w-32"><option value="">コンバート無</option>${convPos.filter(x=>x!==p.mainPosition&&p.positionAptitude[x]!=='S').map(x=>`<option value="${x}" ${p.convertTarget===x?'selected':''}>${x} (${p.positionAptitude[x]||'-'})</option>`).join('')}</select> ${p.convertTarget?`<span class="font-mono text-[var(--primary)]">${p.convertProgress}%</span>`:''}</div>`:''}
               </td>
               <td class="py-2 text-right">
-                <button data-ac-promote="${p.id}" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">🌟 トップ昇格</button>
-                <button data-ac-del="${p.id}" class="ml-1 px-1.5 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">✕</button>
+                <button data-ac-promote="${p.id}" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">${svgIcon('arrowUp','w-3.5 h-3.5')} トップ昇格</button>
+                <button data-ac-del="${p.id}" class="ml-1 px-1.5 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">${svgIcon('x','w-3.5 h-3.5')}</button>
               </td>
             </tr>`;
           }).join('')}
@@ -2879,7 +2977,7 @@ function renderTransfer(){
   ];
   return `<div class="space-y-3 text-xs">
     ${validOffers.length?`<div class="bg-[var(--card)] border border-[var(--warning)] rounded-lg p-3.5 space-y-2">
-      <div class="font-bold text-sm text-[var(--warning)]">💰 他クラブからの獲得オファー（${validOffers.length}件）</div>
+      <div class="font-bold text-sm text-[var(--warning)]">${svgIcon('coins','w-4 h-4')} 他クラブからの獲得オファー（${validOffers.length}件）</div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2">${validOffers.map(o=>{
         const p=G.players[o.playerId]; if(!p) return '';
         const fairVal=estValueM(p), ev=evalTransferPrice(o.offerEurM,fairVal,'offer'), paRank=getPaRank(p.potentialAbility);
@@ -2909,7 +3007,7 @@ function renderTransfer(){
 
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2.5">
       <div class="flex justify-between items-center border-b border-[var(--border)] pb-1.5">
-        <span class="font-bold text-sm">🏗️ クラブ経営・4種施設投資</span>
+        <span class="font-bold text-sm">${svgIcon('building','w-4 h-4')} クラブ経営・4種施設投資</span>
         <span class="font-mono font-black text-sm text-[var(--success)]">予算残高：${fmtMoney(c.budgetEurM)}</span>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -2926,7 +3024,7 @@ function renderTransfer(){
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 overflow-x-auto space-y-2">
       <div class="flex flex-wrap justify-between items-center gap-2 border-b border-[var(--border)] pb-1.5">
         <div>
-          <span class="font-bold text-sm">🌍 世界移籍市場（スカウト網 Lv.${c.facilities.scoutLv}）</span>
+          <span class="font-bold text-sm">${svgIcon('globe','w-4 h-4')} 世界移籍市場（スカウト網 Lv.${c.facilities.scoutLv}）</span>
           <span class="ml-2 text-[11px] text-[var(--muted-foreground)]">選手名タップで詳細確認・調査するほど潜在の霧が晴れます</span>
         </div>
         <button id="act-ref-mkt" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">市場更新 (${fmtMoney(0.8)})</button>
@@ -2940,7 +3038,7 @@ function renderTransfer(){
             const sks=normalizeSkills(p.skills), hasGold=sks.some(isPlusSkill);
             return `<tr class="${hasGold?'bg-amber-500/[0.06]':''}">
               <td class="py-2 px-1 font-mono font-bold text-[var(--primary)]">${p.mainPosition}</td>
-              <td class="py-2 px-1"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer text-left">${p.name} ${p.isHomegrown?'<span class="text-[10px] font-normal px-1 rounded bg-[var(--secondary)]">自国</span>':''}${p.age>=28&&hasGold?' <span class="text-[10px] font-bold px-1 rounded bg-amber-500/20 text-amber-400">師匠候補</span>':''}</button></td>
+              <td class="py-2 px-1"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer text-left">${p.name} ${p.isHomegrown?'<span class="text-[10px] font-normal px-1 rounded bg-[var(--secondary)]">自国</span>':''}</button></td>
               <td class="py-2 px-1 font-mono text-[var(--muted-foreground)]">${REGIONS[p.region].name}/${p.age}歳/${p.heightCm}cm</td>
               <td class="py-2 px-1 font-mono">${m.scoutLevel>=2?`<b class="${statColorCls(Math.round(p.ovr))} text-sm">${Math.round(p.ovr)}</b>`:`<span class="text-[var(--muted-foreground)]">推定${Math.max(50,Math.round(p.ovr)-4)}〜${Math.round(p.ovr)+4}</span>`}</td>
               <td class="py-2 px-1 font-mono">
@@ -2967,12 +3065,12 @@ function renderTransfer(){
 
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 overflow-x-auto space-y-2.5">
       <div class="flex flex-wrap justify-between items-center gap-2 border-b border-[var(--border)] pb-1.5">
-        <span class="font-bold text-sm">✈️ 若手レンタル武者修行（23歳以下）＆ 選手売却</span>
+        <span class="font-bold text-sm">${svgIcon('plane','w-4 h-4')} 若手レンタル武者修行（23歳以下）＆ 選手売却</span>
         <span class="text-[11px] text-[var(--muted-foreground)]">即売却は相場より安めだが即現金化可能。高額オファー待ちも有効</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] leading-relaxed">
         <div class="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-1">
-          <div class="font-bold text-emerald-400">✅ レンタル修行のメリット</div>
+          <div class="font-bold text-emerald-400">${svgIcon('check','w-3.5 h-3.5')} レンタル修行のメリット</div>
           <ul class="list-disc pl-4 space-y-0.5 m-0">
             <li>毎節レギュラーとして実戦経験を積めるため、ベンチ外で過ごすより<b>大きく成長しやすい</b>。</li>
             <li>レンタル期間中は年次決算の<b>年俸負担から除外</b>され、経営にも有利。</li>
@@ -2980,7 +3078,7 @@ function renderTransfer(){
           </ul>
         </div>
         <div class="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-1">
-          <div class="font-bold text-rose-400">⚠️ デメリット・注意点</div>
+          <div class="font-bold text-rose-400">${svgIcon('alert','w-3.5 h-3.5')} デメリット・注意点</div>
           <ul class="list-disc pl-4 space-y-0.5 m-0">
             <li>シーズン終了まで自クラブの試合に起用不可（途中呼び戻し不可）。</li>
             <li>放出時に<b>師弟関係が自動解除</b>され、期間中は師弟を組めません。</li>
@@ -2989,7 +3087,7 @@ function renderTransfer(){
         </div>
       </div>
       <div class="text-[11px] text-sky-400 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1.5">
-        💡 <b>おすすめ対象</b>：「23歳以下でポテンシャルが高いのに、トップのスタメン・ベンチ枠に入れない若手」
+        ${svgIcon('info','w-3.5 h-3.5')} <b>おすすめ対象</b>：「23歳以下でポテンシャルが高いのに、トップのスタメン・ベンチ枠に入れない若手」
       </div>
       <table class="w-full text-left border-collapse min-w-[700px]">
         <thead><tr class="text-[var(--muted-foreground)] border-b border-[var(--border)]"><th class="py-1.5 px-1">位置</th><th class="px-1">選手名</th><th class="px-1">年齢/総合</th><th class="px-1">ポテンシャル</th><th class="px-1">状態</th><th class="px-1 text-right">相場 / 即売却</th><th class="px-1 text-right">操作</th></tr></thead>
@@ -3002,7 +3100,7 @@ function renderTransfer(){
               <td class="py-1.5 px-1"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer">${p.name}</button></td>
               <td class="py-1.5 px-1 font-mono">${p.age}歳 / <b class="${statColorCls(Math.round(p.ovr))}">${Math.round(p.ovr)}</b></td>
               <td class="py-1.5 px-1 font-mono"><div class="flex items-center gap-1">${paRankBadgeHtml(paR)}<b>${pa}</b>${paDiff!==0?`<span class="text-[10px] font-bold ${paDiff>0?'text-emerald-400':'text-rose-400'}">(${paDiff>0?'+':''}${paDiff})</span>`:''}</div></td>
-              <td class="py-1.5 px-1">${p.isLoanedOut?`<span class="font-mono text-[var(--primary)]">✈️ 武者修行中 (${p.loanApps}試 ${p.loanGoals}点)</span>`:`今季${p.seasonApps}試`}</td>
+              <td class="py-1.5 px-1">${p.isLoanedOut?`<span class="font-mono text-[var(--primary)]">${svgIcon('plane','w-3 h-3')} 武者修行中 (${p.loanApps}試 ${p.loanGoals}点)</span>`:`今季${p.seasonApps}試`}</td>
               <td class="py-1.5 px-1 text-right font-mono">
                 <div class="text-[10px] text-[var(--muted-foreground)]">相場 ${fmtMoney(fairVal)}</div>
                 <div class="font-bold">${fmtMoney(fee)} <span class="text-[10px] text-amber-400 font-normal">(-15%)</span></div>
@@ -3036,7 +3134,7 @@ function renderSquad(){
   const rec = recommendFormationAndTactics(all);
   const ovrDiff = Math.round((rec.bestFormation.effAvg - xiAvgNum) * 10) / 10;
   const routeJP = { balanced:'バランス', center:'中央突破', wings:'両サイド' };
-  const buildJP = { short:'ショート繋ぎ', direct:'ダイレクト' };
+  const buildJP = { short:'ショートパス繋ぎ', direct:'ロングボール主体' };
   const picked = ui.swapPick ? G.players[ui.swapPick] : null;
 
   return `<div class="space-y-3 text-xs">
@@ -3048,15 +3146,15 @@ function renderSquad(){
           <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--secondary)]">実効総合力 <b class="text-[var(--primary)]">${xiAvg}</b></span>
           <span class="font-mono text-[11px] px-2 py-0.5 rounded border border-[var(--border)]">自国育成 ${hg}/8名以上</span>
         </div>
-        <button id="act-auto-xi" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">⚡ 最適メンバー自動選出</button>
+        <button id="act-auto-xi" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">${svgIcon('zap','w-3.5 h-3.5')} 最適メンバー自動選出</button>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">フォーメーション</span><select data-tac="formation" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1 font-mono font-bold">${Object.keys(FORMATIONS).map(f=>`<option value="${f}" ${c.tactics.formation===f?'selected':''}>${f}</option>`).join('')}</select></label>
-        <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">攻撃スタイル</span><select data-tac="attack" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="possession" ${c.tactics.attack==='possession'?'selected':''}>ポゼッション</option><option value="balanced" ${c.tactics.attack==='balanced'?'selected':''}>バランス</option><option value="short_counter" ${c.tactics.attack==='short_counter'?'selected':''}>ショートC</option><option value="long_counter" ${c.tactics.attack==='long_counter'?'selected':''}>ロングC</option></select></label>
+        <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">攻撃スタイル</span><select data-tac="attack" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="possession" ${c.tactics.attack==='possession'?'selected':''}>ポゼッション</option><option value="balanced" ${c.tactics.attack==='balanced'?'selected':''}>バランス</option><option value="short_counter" ${c.tactics.attack==='short_counter'?'selected':''}>ショートカウンター</option><option value="long_counter" ${c.tactics.attack==='long_counter'?'selected':''}>ロングカウンター</option></select></label>
         <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">攻撃ルート</span><select data-tac="route" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="balanced" ${c.tactics.route==='balanced'?'selected':''}>バランス</option><option value="center" ${c.tactics.route==='center'?'selected':''}>中央突破</option><option value="wings" ${c.tactics.route==='wings'?'selected':''}>両サイド</option></select></label>
         <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">守備ライン</span><select data-tac="line" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="high" ${c.tactics.line==='high'?'selected':''}>ハイライン</option><option value="mid" ${c.tactics.line==='mid'?'selected':''}>標準</option><option value="low" ${c.tactics.line==='low'?'selected':''}>ローブロック</option></select></label>
         <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">プレス強度</span><select data-tac="press" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="high" ${c.tactics.press==='high'?'selected':''}>ハイプレス</option><option value="mid" ${c.tactics.press==='mid'?'selected':''}>標準</option><option value="low" ${c.tactics.press==='low'?'selected':''}>リトリート</option></select></label>
-        <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">ビルドアップ</span><select data-tac="build" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="short" ${c.tactics.build==='short'?'selected':''}>ショート繋ぎ</option><option value="direct" ${c.tactics.build==='direct'?'selected':''}>ダイレクト</option></select></label>
+        <label class="flex flex-col gap-1"><span class="text-[11px] text-[var(--muted-foreground)]">ビルドアップ</span><select data-tac="build" class="bg-[var(--background)] border border-[var(--border)] rounded-md px-2 py-1"><option value="short" ${c.tactics.build==='short'?'selected':''}>ショートパス繋ぎ</option><option value="direct" ${c.tactics.build==='direct'?'selected':''}>ロングボール主体</option></select></label>
       </div>
     </div>
 
@@ -3064,17 +3162,17 @@ function renderSquad(){
     <div class="bg-[var(--card)] border border-sky-500/40 rounded-xl p-3 space-y-2">
       <div class="flex flex-wrap justify-between items-center gap-2 border-b border-[var(--border)] pb-1.5">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="font-bold text-sm text-sky-400">✨ 現メンバーのおすすめ戦術診断</span>
+          <span class="font-bold text-sm text-sky-400">${svgIcon('sparkles','w-4 h-4')} 現メンバーのおすすめ戦術診断</span>
           <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40">推奨 <b>${rec.preset.formation}</b>${ovrDiff>=0.4?` <span class="text-emerald-400 font-sans">（現陣形より好相性）</span>`:''}</span>
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button id="act-apply-rec-tac" class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] font-semibold cursor-pointer">戦術のみ適用</button>
-          <button id="act-apply-rec-all" class="px-3 py-1 rounded-lg bg-sky-500 text-slate-950 font-bold cursor-pointer">✨ おすすめを一括適用</button>
+          <button id="act-apply-rec-all" class="px-3 py-1 rounded-lg bg-sky-500 text-slate-950 font-bold cursor-pointer">${svgIcon('sparkles','w-3.5 h-3.5')} おすすめを一括適用</button>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
         <span class="text-[var(--muted-foreground)]">相性の良い陣形：</span>
-        ${rec.topFormations.map((f,i)=>`<span class="px-2 py-0.5 rounded border font-mono ${i===0?'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 font-bold':'bg-[var(--background)] border-[var(--border)]'}">${i===0?'★最有力 ':`${i+1}位 `}${f.formation}</span>`).join('')}
+        ${rec.topFormations.map((f,i)=>`<span class="px-2 py-0.5 rounded border font-mono ${i===0?'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 font-bold':'bg-[var(--background)] border-[var(--border)]'}">${i===0?'最有力 ':`${i+1}位 `}${f.formation}</span>`).join('')}
       </div>
       <div class="flex flex-wrap gap-1.5 text-[11px]">
         <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">攻撃：<b>${TAC_ATTACK_JP[rec.preset.attack]}</b></span>
@@ -3090,12 +3188,12 @@ function renderSquad(){
 
     ${picked ? `
     <div class="p-2.5 rounded-xl bg-[var(--secondary)] border-2 border-[var(--primary)] flex items-center justify-between gap-2 shadow-sm">
-      <span>🔄 <b>${picked.name}</b>（${picked.mainPosition}・総合${Math.round(picked.ovr)}）を選択中 — <b>入れ替えたいコート上またはベンチの選手をタップ</b>してください</span>
+      <span>${svgIcon('swap','w-3.5 h-3.5 text-sky-400')} <b>${picked.name}</b>（${picked.mainPosition}・総合${Math.round(picked.ovr)}）を選択中 — <b>入れ替えたいコート上またはベンチの選手をタップ</b>してください</span>
       <button id="act-cancel-swap" class="px-2.5 py-1 rounded bg-[var(--background)] border border-[var(--border)] font-bold shrink-0 cursor-pointer">解除</button>
     </div>` : `
     <div class="px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[11px] text-[var(--muted-foreground)] flex flex-wrap justify-between gap-1">
-      <span>💡 <b>コート上の選手をタップ</b>（またはPCドラッグ）して、他の選手・ベンチと直感的に入れ替えできます</span>
-      <span>能力確認は選手チップの「ⓘ」をタップ</span>
+      <span>${svgIcon('info','w-3.5 h-3.5 text-sky-400')} <b>コート上の選手をタップ</b>（またはPCドラッグ）して、他の選手・ベンチと直感的に入れ替えできます</span>
+      <span>能力確認は選手チップの「i」をタップ</span>
     </div>`}
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -3140,7 +3238,7 @@ function renderSquad(){
                 <button data-open-pid="${p.id}" data-stop-prop="1" title="選手詳細" class="absolute -bottom-1 -right-2 w-4 h-4 rounded-full bg-slate-900/95 text-white border border-white/40 text-[9px] flex items-center justify-center cursor-pointer hover:bg-sky-500">i</button>
               </div>
               <div class="mt-1 px-1.5 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold leading-tight text-center max-w-full truncate shadow">
-                ${p.injuryWeeks?`🩹`:''}${shortPlayerName(p.name)}
+                ${p.injuryWeeks?`<span class="inj-dot mr-0.5" title="負傷中"></span>`:''}${shortPlayerName(p.name)}
               </div>
               <div class="w-11 h-1 rounded-full bg-black/50 overflow-hidden mt-0.5">
                 <div class="h-full" style="width:${Math.max(8,100-p.fatigue)}%;background:${ringCol}"></div>
@@ -3164,7 +3262,7 @@ function renderSquad(){
               class="flex justify-between items-center p-2 rounded-lg border cursor-pointer transition ${isSel?'border-[var(--primary)] bg-[var(--secondary)] ring-2 ring-[var(--primary)]/40':'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]/60'}">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-mono font-bold text-[10px] shrink-0">${p.mainPosition}</span>
-                <span class="font-bold truncate">${p.name}${p.skills.includes('スーパーサブ')?' ⚡':''}${p.injuryWeeks?` <span class="text-[var(--error)]">負傷${p.injuryWeeks}週</span>`:''}</span>
+                <span class="font-bold truncate">${p.name}${p.skills.includes('スーパーサブ')?' <span class="px-1 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9px] font-bold">SUB</span>':''}${p.injuryWeeks?` <span class="text-[var(--error)]">負傷${p.injuryWeeks}週</span>`:''}</span>
               </div>
               <div class="flex items-center gap-2 font-mono shrink-0">
                 <span class="text-[10px] text-[var(--muted-foreground)]">疲${p.fatigue}%</span>
@@ -3321,7 +3419,7 @@ function renderRoster(){
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
         <div>
-          <h2 class="text-sm font-bold">📋 選手一覧（能力・ポテンシャル比較）</h2>
+          <h2 class="text-sm font-bold">${svgIcon('clipboard','w-4 h-4')} 選手一覧（能力・ポテンシャル比較）</h2>
           <p class="text-[11px] text-[var(--muted-foreground)]">数値色：<span class="text-emerald-400 font-bold">80+</span> / <span class="text-sky-400 font-bold">70〜79</span> / 60〜69 / <span class="text-[var(--muted-foreground)]">59以下</span>　・　選手名タップで全20能力詳細</p>
         </div>
         <div class="flex items-center gap-1.5">
@@ -3388,17 +3486,17 @@ function renderTraining(){
 
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-1.5">
-        <span class="font-bold text-sm">🤝 メンタリング師弟関係（${validPairs.length}/3組）</span>
+        <span class="font-bold text-sm">${svgIcon('users','w-4 h-4 text-sky-400')} メンタリング師弟関係（${validPairs.length}/3組）</span>
         <span class="text-[11px] text-[var(--muted-foreground)]">ベテラン(28歳〜)が若手(〜22歳)を直接指導</span>
       </div>
 
       <!-- 師弟関係の効果・仕組みガイド -->
       <div class="p-3 rounded-lg bg-[var(--secondary)]/60 border border-[var(--border)] space-y-1.5 text-[11px] leading-relaxed">
-        <div class="font-bold text-[var(--primary)]">💡 師弟関係（メンタリング）で得られる効果</div>
+        <div class="font-bold text-[var(--primary)]">${svgIcon('info','w-3.5 h-3.5')} 師弟関係（メンタリング）で得られる効果</div>
         <ul class="list-disc pl-4 space-y-0.5 m-0 text-[var(--foreground)]">
-          <li><b>毎週の成長スピードUP＆メンタル吸収</b>：師匠の「プロ意識」が高いほど若手の成長を後押しします（同じポジション系統だとさらに相性抜群）。</li>
-          <li><b>プロ意識の向上</b>：オフシーズンに弟子のプロ意識が高まり、翌季以降の成長効率が向上します。</li>
-          <li><b>スキル継承＆レア金「＋」進化（上限なし）</b>：オフシーズンに稀に師匠のスキルを受け継ぎます。<b>師弟で増える分は上限なし</b>。師匠がレア金「＋」を持ち弟子が通常版を持っていれば金「＋」への進化チャンスが生まれます！</li>
+          <li>毎週の成長スピードUP＆メンタル吸収：師匠の「プロ意識」が高いほど若手の成長を後押しします（同じポジション系統だとさらに相性抜群）。</li>
+          <li>プロ意識の向上：オフシーズンに弟子のプロ意識が高まり、翌季以降の成長効率が向上します。</li>
+          <li>スキル継承：オフシーズンに稀に師匠のスキルを受け継ぎます。選手が稀に持っている金色のレアスキルは通常より低確率で引き継がれますが、その分強力です。</li>
         </ul>
       </div>
 
@@ -3423,7 +3521,7 @@ function renderTraining(){
             <option value="">師匠を選択（28歳以上のベテラン）</option>
             ${mentors.map(m=>{
               const sks = normalizeSkills(m.skills), pc = countPlusSkills(sks);
-              return `<option value="${m.id}" ${ui.mentorPick===m.id?'selected':''}>${pc>0?'★ ':''}[${m.mainPosition}] ${m.name} (${m.age}歳 / プロ意識${m.professionalism} / スキル${sks.length}個${sks.length?`:${sks.join('・')}`:''})</option>`;
+              return `<option value="${m.id}" ${ui.mentorPick===m.id?'selected':''}>${pc>0?'[レア] ':''}[${m.mainPosition}] ${m.name} (${m.age}歳 / プロ意識${m.professionalism} / スキル${sks.length}個${sks.length?`:${sks.join('・')}`:''})</option>`;
             }).join('')}
           </select>
           <select id="mp-mentee" class="bg-[var(--background)] border border-[var(--border)] rounded px-2 py-1.5 flex-1 min-w-[200px]">
@@ -3434,7 +3532,7 @@ function renderTraining(){
         </div>
 
         ${(selM||selY)?`<div class="p-3 rounded-lg bg-[var(--background)] border border-emerald-500/40 space-y-2 text-[11px]">
-          <div class="font-bold text-emerald-400">📋 師弟プレビュー（決定前確認）</div>
+          <div class="font-bold text-emerald-400">${svgIcon('clipboard','w-3.5 h-3.5')} 師弟プレビュー（決定前確認）</div>
           ${selM && !selY ? `<div class="space-y-1.5">
             <div>師匠：<b>${selM.name}</b>（${selM.mainPosition}・意識${selM.professionalism}）${selM.professionalism<=5?`<span class="ml-2 text-amber-400">※意識がやや低めのため成長サポートは控えめ</span>`:''}</div>
             <div class="flex flex-wrap gap-1 items-center"><span class="text-[var(--muted-foreground)]">所持スキル（${selMSk.length}個）：</span>${selMSk.length?selMSk.map(sk=>skillBadgeHtml(sk)).join(''):'<span class="text-[var(--muted-foreground)]">なし</span>'}</div>
@@ -3453,14 +3551,14 @@ function renderTraining(){
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-[var(--muted-foreground)] font-semibold">継承・進化候補（上限なし／シーズン終了時に抽選）：</span>
-              ${prevOpts.length?prevOpts.map(o=>`<span class="px-2 py-0.5 rounded border font-bold ${o.kind==='upgrade_plus'?'border-amber-400/80 bg-amber-500/25 text-amber-300':o.kind==='from_plus'?'border-amber-400/50 bg-emerald-500/20 text-amber-200':'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'}">${o.kind==='upgrade_plus'?'✨★ ':'✨ '}${o.previewLabel}</span>`).join(''):'<span class="text-[var(--muted-foreground)]">継承できる新規スキルなし（成長・意識向上のみ）</span>'}
+              ${prevOpts.length?prevOpts.map(o=>`<span class="px-2 py-0.5 rounded border font-bold ${o.kind==='upgrade_plus'?'border-amber-400/80 bg-amber-500/25 text-amber-300':o.kind==='from_plus'?'border-amber-400/50 bg-emerald-500/20 text-amber-200':'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'}">${(o.kind==='upgrade_plus'||o.kind==='from_plus')?svgIcon('sparkles','w-2.5 h-2.5 text-amber-300'):svgIcon('arrowUp','w-2.5 h-2.5')} ${o.previewLabel}</span>`).join(''):'<span class="text-[var(--muted-foreground)]">継承できる新規スキルなし（成長・意識向上のみ）</span>'}
             </div>
             <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border)]">
               <span class="text-[var(--muted-foreground)]">師匠の全スキル（${selMSk.length}個）：</span>
               ${selMSk.length?selMSk.map(sk=>{
                 const hasOpt = prevOpts.some(o=>o.mentorSkill===sk);
                 const isUp = prevOpts.some(o=>o.mentorSkill===sk && o.kind==='upgrade_plus');
-                return skillBadgeHtml(sk,{muted:!hasOpt,suffix:!hasOpt?'（習得済）':isUp?'（進化可）':isPlusSkill(sk)?'（レア）':''});
+                return skillBadgeHtml(sk,{muted:!hasOpt,suffix:!hasOpt?'（習得済）':isUp?'（確率UP）':isPlusSkill(sk)?'（直接継承可）':''});
               }).join(''):'<span class="text-[var(--muted-foreground)]">なし</span>'}
             </div>
           </div>` : ''}
@@ -3475,7 +3573,7 @@ function renderTraining(){
         <tbody class="divide-y divide-[var(--border)]">
           ${sq.map(p=>`<tr>
             <td class="py-1.5 font-mono font-bold text-[var(--primary)]">${p.mainPosition}</td>
-            <td class="py-1.5"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer">${p.name} ${p.awakened?'⚡':''}</button></td>
+            <td class="py-1.5"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer">${p.name} ${p.awakened?'<span class="ml-1 px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-bold">覚醒</span>':''}</button></td>
             <td class="py-1.5 font-mono text-[var(--muted-foreground)]">${p.age}歳 / ${GROWTH_LABELS[p.growthType]}</td>
             <td class="py-1.5 font-mono"><b>${Math.round(p.ovr)}</b> / 潜在 ${p.potentialAbility}</td>
             <td class="py-1.5"><select data-pfocus="${p.id}" class="bg-[var(--background)] border border-[var(--border)] rounded px-2 py-1">${Object.entries(IND_FOCUS).map(([id,f])=>`<option value="${id}" ${p.trainingFocus===id?'selected':''}>${f.label}</option>`).join('')}</select></td>
@@ -3608,7 +3706,7 @@ function renderMatch(){
         ${!M.finished?`<div class="flex flex-wrap items-center justify-between gap-1.5 p-2 rounded-md bg-[var(--background)] border border-[var(--border)] text-[11px]">
           <div class="flex items-center gap-1 flex-wrap">
             <span class="text-[var(--muted-foreground)] font-semibold mr-0.5">姿勢:</span>
-            ${[['defensive','🛡 守備固め'],['balanced','⚖ 標準'],['attacking','🔥 総攻撃']].map(([id,lb])=>`<button data-mment="${id}" class="px-2 py-0.5 rounded border font-semibold cursor-pointer ${uMent===id?(id==='attacking'?'bg-rose-500 text-white border-rose-400':id==='defensive'?'bg-sky-500 text-slate-950 border-sky-400':'bg-emerald-500 text-slate-950 border-emerald-400'):'border-[var(--border)] bg-[var(--card)]'}">${lb}</button>`).join('')}
+            ${[['defensive',`${svgIcon('shield','w-3 h-3')} 守備固め`],['balanced',`${svgIcon('scale','w-3 h-3')} 標準`],['attacking',`${svgIcon('flame','w-3 h-3')} 総攻撃`]].map(([id,lb])=>`<button data-mment="${id}" class="px-2 py-0.5 rounded border font-semibold cursor-pointer ${uMent===id?(id==='attacking'?'bg-rose-500 text-white border-rose-400':id==='defensive'?'bg-sky-500 text-slate-950 border-sky-400':'bg-emerald-500 text-slate-950 border-emerald-400'):'border-[var(--border)] bg-[var(--card)]'}">${lb}</button>`).join('')}
           </div>
           <div class="flex items-center gap-1 flex-wrap">
             <span class="text-[var(--muted-foreground)] font-semibold mr-0.5">プレス:</span>
@@ -3619,7 +3717,7 @@ function renderMatch(){
         ${!M.finished?`<div class="flex flex-wrap justify-between items-center gap-2">
           <div class="flex gap-1.5 flex-wrap">
             <button id="act-mplay" class="px-4 py-1.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-bold cursor-pointer">${ui.matchRunning?'⏸ 一時停止':M.minute===0?'▶ キックオフ':'▶ 再開'}</button>
-            <button id="act-mmode" class="px-2.5 py-1.5 rounded border font-bold cursor-pointer ${ui.matchWatchMode==='highlight'?'bg-rose-500/20 border-rose-400/70 text-rose-400':'border-[var(--border)] bg-[var(--background)]'}" title="ハイライト観戦：見どころだけじっくり22人動き再生・通常時間は高速進行">${ui.matchWatchMode==='highlight'?'🎬 ハイライト観戦':'📺 フル観戦'}</button>
+            <button id="act-mmode" class="px-2.5 py-1.5 rounded border font-bold cursor-pointer ${ui.matchWatchMode==='highlight'?'bg-rose-500/20 border-rose-400/70 text-rose-400':'border-[var(--border)] bg-[var(--background)]'}" title="ハイライト観戦：見どころだけじっくり22人動き再生・通常時間は高速進行">${ui.matchWatchMode==='highlight'?`${svgIcon('film','w-3.5 h-3.5')} ハイライト観戦`:`${svgIcon('tv','w-3.5 h-3.5')} フル観戦`}</button>
             <button id="act-mskip" class="px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">スキップ</button>
           </div>
           <div class="flex items-center gap-1 flex-wrap">
@@ -3633,10 +3731,10 @@ function renderMatch(){
         </div>`}
       </div>
       ${ui.subOpen&&!M.finished?`<div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
-        <div class="flex justify-between font-bold"><span>選手交代（残${uSubs}名・観戦中も実行可）</span><button id="act-msub-close" class="cursor-pointer">閉じる ✕</button></div>
+        <div class="flex justify-between font-bold"><span>選手交代（残${uSubs}名・観戦中も実行可）</span><button id="act-msub-close" class="cursor-pointer">閉じる ${svgIcon('x','w-3.5 h-3.5')}</button></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div class="space-y-1 max-h-48 overflow-y-auto">${uXI.map((p,i)=>`<button data-sout="${i}" class="w-full flex justify-between p-1.5 rounded border cursor-pointer ${ui.subOut===i?'border-[var(--primary)] bg-[var(--secondary)]':'border-[var(--border)]'}"><span><b>${p.slotPos}</b> ${p.name}${p.yellowCard?' 🟨':''}</span><span class="font-mono ${p.staminaNow<45?'text-rose-400 font-bold':''}">体力${Math.round(p.staminaNow)}%</span></button>`).join('')}</div>
-          <div class="space-y-1 max-h-48 overflow-y-auto">${uBn.map((p,i)=>`<button data-sin="${i}" class="w-full flex justify-between p-1.5 rounded border cursor-pointer ${ui.subIn===i?'border-[var(--primary)] bg-[var(--secondary)]':'border-[var(--border)]'}"><span><b>${p.mainPosition}</b> ${p.name}${p.skills.includes('スーパーサブ')?' ⚡':''}</span><span class="font-mono">総合 ${Math.round(p.ovr)}</span></button>`).join('')}</div>
+          <div class="space-y-1 max-h-48 overflow-y-auto">${uXI.map((p,i)=>`<button data-sout="${i}" class="w-full flex justify-between p-1.5 rounded border cursor-pointer ${ui.subOut===i?'border-[var(--primary)] bg-[var(--secondary)]':'border-[var(--border)]'}"><span><b>${p.slotPos}</b> ${p.name}${p.yellowCard?' <span class="yc-pip" title="イエローカード"></span>':''}</span><span class="font-mono ${p.staminaNow<45?'text-rose-400 font-bold':''}">体力${Math.round(p.staminaNow)}%</span></button>`).join('')}</div>
+          <div class="space-y-1 max-h-48 overflow-y-auto">${uBn.map((p,i)=>`<button data-sin="${i}" class="w-full flex justify-between p-1.5 rounded border cursor-pointer ${ui.subIn===i?'border-[var(--primary)] bg-[var(--secondary)]':'border-[var(--border)]'}"><span><b>${p.mainPosition}</b> ${p.name}${p.skills.includes('スーパーサブ')?' <span class="px-1 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9px] font-bold">SUB</span>':''}</span><span class="font-mono">総合 ${Math.round(p.ovr)}</span></button>`).join('')}</div>
         </div>
         <div class="text-right"><button id="act-msub-exec" ${ui.subOut===null||ui.subIn===null?'disabled':''} class="px-3.5 py-1.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-bold disabled:opacity-40 cursor-pointer">交代を実行</button></div>
       </div>`:''}
@@ -3645,7 +3743,7 @@ function renderMatch(){
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 font-mono">
         <div class="font-sans font-bold border-b border-[var(--border)] pb-1">ライブスタッツ</div>
         ${[['支配率',`${hP}%`,`${100-hP}%`,hP],['シュート(枠内)',`${M.hShots}(${M.hOn})`,`${M.aShots}(${M.aOn})`,M.hShots/sT*100],['コーナーキック',`${M.hCorners||0}`,`${M.aCorners||0}`,(M.hCorners||0)/ckT*100],['ボール奪取',`${M.hTackles||0}`,`${M.aTackles||0}`,(M.hTackles||0)/tkT*100]].map(([lb,l,r,p])=>`<div><div class="flex justify-between"><span>${l}</span><span class="font-sans text-[var(--muted-foreground)]">${lb}</span><span>${r}</span></div><div class="h-1.5 rounded overflow-hidden flex bar-bg mt-0.5"><div style="width:${p}%;background:${M.homeColor}"></div><div style="width:${100-p}%;background:${M.awayColor}"></div></div></div>`).join('')}
-        ${((M.hYellows||0)>0||(M.aYellows||0)>0)?`<div class="flex justify-between pt-1 border-t border-[var(--border)] text-[11px]"><span>🟨 ${M.hYellows||0}</span><span class="font-sans text-[var(--muted-foreground)]">警告</span><span>${M.aYellows||0} 🟨</span></div>`:''}
+        ${((M.hYellows||0)>0||(M.aYellows||0)>0)?`<div class="flex justify-between pt-1 border-t border-[var(--border)] text-[11px]"><span class="inline-flex items-center gap-1"><span class="yc-pip"></span>${M.hYellows||0}</span><span class="font-sans text-[var(--muted-foreground)]">警告</span><span class="inline-flex items-center gap-1">${M.aYellows||0}<span class="yc-pip"></span></span></div>`:''}
       </div>
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
         <div class="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
@@ -3656,7 +3754,7 @@ function renderMatch(){
           ${M.minute>0&&mom?`<span class="font-mono text-[var(--warning)]">MOM: ${mom.rating.toFixed(1)}</span>`:''}
         </div>
         ${ui.matchRightTab==='log'?`<div class="space-y-1.5 max-h-80 overflow-y-auto pr-1">${visLogs.length?visLogs.map(l=>`<div class="flex items-start gap-1.5 p-1.5 rounded border ${l.type==='goal'?'bg-emerald-500/15 border-emerald-500/40':'bg-[var(--background)] border-[var(--border)]'}"><span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] shrink-0 ${logBadge(l.type)}">${l.minText||fmtMin(l.min)}</span><span class="leading-snug">${l.text}</span></div>`).join(''):'<div class="py-6 text-center text-[var(--muted-foreground)]">キックオフ待機中</div>'}</div>`
-        :`<div class="space-y-1 max-h-80 overflow-y-auto font-mono">${uXI.map(p=>`<div class="flex justify-between p-1.5 rounded bg-[var(--background)] border border-[var(--border)]"><span><b>${p.slotPos}</b> <span class="font-sans">${p.name}${p.goals>0?` ⚽${p.goals}`:''}${p.assists>0?` 🅰${p.assists}`:''}${p.yellowCard?' 🟨':''}</span></span><span>体${Math.round(p.staminaNow)}% / <b>${p.rating.toFixed(1)}</b></span></div>`).join('')}</div>`}
+        :`<div class="space-y-1 max-h-80 overflow-y-auto font-mono">${uXI.map(p=>`<div class="flex justify-between p-1.5 rounded bg-[var(--background)] border border-[var(--border)]"><span><b>${p.slotPos}</b> <span class="font-sans">${p.name}${p.goals>0?` <span class="px-1 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[10px] font-bold">G${p.goals}</span>`:''}${p.assists>0?` <span class="px-1 rounded bg-sky-500/15 border border-sky-500/40 text-sky-400 text-[10px] font-bold">A${p.assists}</span>`:''}${p.yellowCard?' <span class="yc-pip" title="イエローカード"></span>':''}</span></span><span>体${Math.round(p.staminaNow)}% / <b>${p.rating.toFixed(1)}</b></span></div>`).join('')}</div>`}
       </div>
     </div>
   </div>`;
@@ -3699,7 +3797,7 @@ function renderModal(){
             <div class="text-xl font-black text-[var(--primary)]">${showExactOvr?`総合 ${Math.round(p.ovr)}`:`推定 ${Math.max(50,Math.round(p.ovr)-4)}〜${Math.round(p.ovr)+4}`}</div>
             <div class="text-[var(--muted-foreground)]">相場 ${fmtMoney(fairVal)}</div>
           </div>
-          <button id="act-close-modal" class="p-1 text-base cursor-pointer">✕</button>
+          <button id="act-close-modal" class="p-1 cursor-pointer inline-flex items-center">${svgIcon('x','w-4 h-4')}</button>
         </div>
       </div>
       ${isMkt?`<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
@@ -3708,7 +3806,7 @@ function renderModal(){
       </div>`:''}
       <div class="grid grid-cols-4 gap-2 text-center font-mono bg-[var(--background)] p-2 rounded border border-[var(--border)]">
         <div><div class="text-[var(--muted-foreground)]">年齢/身長</div><b>${p.age}歳/${p.heightCm}cm</b></div>
-        <div><div class="text-[var(--muted-foreground)]">利き足/逆足</div><b>${p.preferredFoot==='L'?'左':'右'}/★${p.weakFoot}</b></div>
+        <div><div class="text-[var(--muted-foreground)]">利き足/逆足</div><b class="inline-flex items-center gap-0.5">${p.preferredFoot==='L'?'左':'右'} / ${svgIcon('star','w-3 h-3 text-amber-400')}${p.weakFoot}</b></div>
         <div><div class="text-[var(--muted-foreground)]">疲労/適応</div><b>${p.fatigue}%/${p.chemistry}%</b></div>
         <div><div class="text-[var(--muted-foreground)]">${isMkt?'推定年俸':'今季成績'}</div><b>${isMkt?fmtMoney(estWageM(p)):(isAc?`${p.u18Apps}試 ${p.u18Goals}点`:`${p.seasonApps}試 ${p.seasonGoals}点`)}</b></div>
       </div>
@@ -3887,7 +3985,7 @@ function bindEvents(){
     if(!ui.customClub) return;
     ui.customClub.name = e.target.value.trim() || 'オリジナルFC';
     const sb = document.getElementById('act-start');
-    if(sb) sb.textContent = `✨「${ui.customClub.name}」を創設して監督就任する →`;
+    if(sb) sb.innerHTML = `${svgIcon('sparkles','w-4 h-4')} 「${escHtml(ui.customClub.name)}」を創設して監督就任する →`;
   };
   const inpShort = document.getElementById('inp-custom-short');
   if(inpShort) inpShort.oninput = e => {
@@ -3956,7 +4054,7 @@ function bindEvents(){
     const pr=ui.game.academyProspects.find(x=>x.id===b.dataset.acSign); if(!pr)return;
     ui.game.academyPlayers.unshift(deepClone(pr.player));
     ui.game.academyProspects=ui.game.academyProspects.filter(x=>x.id!==pr.id);
-    saveGame(); showToast(`🎓 ${pr.player.name} がU-18アカデミーに入団！`);
+    saveGame(); showToast(`${pr.player.name} がU-18アカデミーに入団！`);
   });
   document.querySelectorAll('[data-ac-drop]').forEach(b=>b.onclick=()=>{ ui.game.academyProspects=ui.game.academyProspects.filter(x=>x.id!==b.dataset.acDrop); saveGame(); render(); });
   document.querySelectorAll('[data-ac-promote]').forEach(b=>b.onclick=()=>{
@@ -3969,7 +4067,7 @@ function bindEvents(){
     pr.seasonStartAttributes={...pr.attributes}; pr.seasonStartPa=pr.potentialAbility; pr.seasonApps=0; pr.seasonGoals=0; pr.seasonAssists=0; pr.seasonRatingSum=0;
     pr.wageAnnualEurM=estWageM(pr);
     ui.game.players[pr.id]=pr; ui.game.academyPlayers=ui.game.academyPlayers.filter(x=>x.id!==ap.id);
-    saveGame(); showToast(`🌟 ${pr.name}（#${pr.number}）をトップチームへ昇格させました！`);
+    saveGame(); showToast(`${pr.name}（#${pr.number}）をトップチームへ昇格させました！`);
   });
   document.querySelectorAll('[data-ac-del]').forEach(b=>b.onclick=()=>{ ui.game.academyPlayers=ui.game.academyPlayers.filter(x=>x.id!==b.dataset.acDel); saveGame(); render(); });
   document.querySelectorAll('[data-ac-focus]').forEach(s=>s.onchange=()=>{ const p=ui.game.academyPlayers.find(x=>x.id===s.dataset.acFocus); if(p){p.trainingFocus=s.value; saveGame();} });
@@ -3981,7 +4079,7 @@ function bindEvents(){
     if(!cost||c.budgetEurM<cost) return showToast(`予算不足（必要：${fmtMoney(cost)}）`,true);
     c.budgetEurM=Math.round((c.budgetEurM-cost)*10)/10; c.facilities[k]=lv+1;
     if(k==='scoutLv') ui.game.transferMarket=generateMarket(c.facilities.scoutLv,c.division);
-    saveGame(); showToast(`🏗️ 施設を Lv.${lv+1} へ強化しました！`);
+    saveGame(); showToast(`施設を Lv.${lv+1} へ強化しました！`);
   });
   on('act-ref-mkt',()=>{ const c=ui.game.clubs[ui.game.playerClubId]; if(c.budgetEurM<0.8)return showToast(`予算不足（必要：${fmtMoney(0.8)}）`,true); c.budgetEurM=Math.round((c.budgetEurM-0.8)*10)/10; ui.game.transferMarket=generateMarket(c.facilities.scoutLv,c.division); saveGame(); showToast('移籍市場リストを更新しました'); });
   document.querySelectorAll('[data-mkt-sc]').forEach(b=>b.onclick=()=>{ const c=ui.game.clubs[ui.game.playerClubId]; const m=ui.game.transferMarket.find(x=>x.id===b.dataset.mktSc); if(!m||m.scoutLevel>=3)return; if(c.budgetEurM<0.3)return showToast(`予算不足（必要：${fmtMoney(0.3)}）`,true); m.scoutLevel++; c.budgetEurM=Math.round((c.budgetEurM-0.3)*10)/10; saveGame(); render(); });
@@ -3996,7 +4094,7 @@ function bindEvents(){
     np.seasonStartAttributes={...np.attributes}; np.seasonStartPa=np.potentialAbility; np.seasonApps=0; np.seasonGoals=0; np.seasonAssists=0; np.seasonRatingSum=0;
     ui.game.players[np.id]=np;
     ui.game.transferMarket=ui.game.transferMarket.filter(x=>x.id!==m.id);
-    saveGame(); showToast(`🤝 ${np.name}（#${np.number}）を ${fmtMoney(m.askingEurM)} で獲得！`);
+    saveGame(); showToast(`${np.name}（#${np.number}）を ${fmtMoney(m.askingEurM)} で獲得！`);
   });
   document.querySelectorAll('[data-off-no]').forEach(b=>b.onclick=()=>{ ui.game.incomingOffers=ui.game.incomingOffers.filter(o=>o.id!==b.dataset.offNo); saveGame(); render(); });
   document.querySelectorAll('[data-off-yes]').forEach(b=>b.onclick=()=>{
@@ -4013,7 +4111,7 @@ function bindEvents(){
     ui.game.incomingOffers=ui.game.incomingOffers.filter(x=>x.id!==o.id && x.playerId!==o.playerId);
     sanitizeMentoringPairs(ui.game);
     invalidatePreKickoffMatch();
-    saveGame(); showToast(`💴 ${p.name} を ${fmtMoney(o.offerEurM)} で売却！`);
+    saveGame(); showToast(`${p.name} を ${fmtMoney(o.offerEurM)} で売却！`);
   });
   document.querySelectorAll('[data-loan]').forEach(b=>b.onclick=()=>{
     const p=ui.game.players[b.dataset.loan], c=ui.game.clubs[ui.game.playerClubId];
@@ -4025,7 +4123,7 @@ function bindEvents(){
     ui.game.incomingOffers=ui.game.incomingOffers.filter(o=>o.playerId!==p.id);
     sanitizeMentoringPairs(ui.game);
     invalidatePreKickoffMatch();
-    saveGame(); showToast(`✈️ ${p.name} を1シーズン武者修行へ送り出しました！`);
+    saveGame(); showToast(`${p.name} を1シーズン武者修行へ送り出しました！`);
   });
   document.querySelectorAll('[data-sell]').forEach(b=>b.onclick=()=>{
     const p=ui.game.players[b.dataset.sell], c=ui.game.clubs[ui.game.playerClubId]; if(!p)return;
@@ -4066,7 +4164,7 @@ function bindEvents(){
     const c=ui.game.clubs[ui.game.playerClubId], all=Object.values(ui.game.players).filter(p=>p.clubId===c.id&&!p.isLoanedOut);
     const rec=recommendFormationAndTactics(all), a=autoPickLineup(all, rec.preset.formation);
     c.tactics={...rec.preset, lineupIds:a.lineupIds, benchIds:a.benchIds};
-    ui.swapPick=null; invalidatePreKickoffMatch(); saveGame(); showToast(`✨ ${rec.preset.formation}＆おすすめ戦術を一括適用しました！`);
+    ui.swapPick=null; invalidatePreKickoffMatch(); saveGame(); showToast(`${rec.preset.formation}＆おすすめ戦術を一括適用しました！`);
   });
   on('act-apply-rec-tac',()=>{
     const c=ui.game.clubs[ui.game.playerClubId], all=Object.values(ui.game.players).filter(p=>p.clubId===c.id&&!p.isLoanedOut);

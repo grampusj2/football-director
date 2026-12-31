@@ -1,6 +1,6 @@
 import { formatMoney } from "../engine/constants";
 import React from 'react';
-import { X } from 'lucide-react';
+import { ArrowUpRight, Search, Star, X, Zap } from 'lucide-react';
 import {
   ATTR_KEYS,
   ATTR_LABELS,
@@ -94,8 +94,8 @@ export const PlayerDetailModal: React.FC = () => {
                 </span>
               )}
               {p.awakened && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
-                  ⚡覚醒済
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 font-semibold">
+                  <Zap className="w-3 h-3" />覚醒済
                 </span>
               )}
             </div>
@@ -145,7 +145,11 @@ export const PlayerDetailModal: React.FC = () => {
           </div>
           <div>
             <div className="text-slate-400">利き足 / 逆足</div>
-            <div className="font-bold text-slate-100">{p.preferredFoot === 'L' ? '左' : '右'} / ★{p.weakFoot}</div>
+            <div className="font-bold text-slate-100 inline-flex items-center justify-center gap-1">
+              <span>{p.preferredFoot === 'L' ? '左' : '右'} /</span>
+              <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
+              <span>{p.weakFoot}</span>
+            </div>
           </div>
           <div>
             <div className="text-slate-400">疲労 / 適応度</div>
@@ -185,9 +189,10 @@ export const PlayerDetailModal: React.FC = () => {
                   promoteAcademyPlayer(p.id);
                   setSelectedPlayerId(null);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
               >
-                🌟 トップチームへ昇格
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                トップチームへ昇格
               </button>
             )}
           </div>
@@ -294,7 +299,10 @@ export const PlayerDetailModal: React.FC = () => {
           </div>
         ) : (
           <div className="p-6 rounded-xl bg-slate-950/70 border border-dashed border-slate-700 text-center space-y-1.5">
-            <div className="font-bold text-sky-300 text-sm">🔍 詳細パラメータは未調査です</div>
+            <div className="inline-flex items-center gap-1.5 font-bold text-sky-300 text-sm">
+              <Search className="w-4 h-4" />
+              詳細パラメータは未調査です
+            </div>
             <p className="text-slate-400">
               移籍市場の「調査」ボタンを実行すると、正確な総合力と20項目の詳細能力が判明します。<br />
               さらに「精密調査」で確定ポテンシャルと成長タイプも確認できます。

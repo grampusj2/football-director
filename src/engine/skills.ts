@@ -5,12 +5,14 @@ export type SkillCategory = 'shooting' | 'passing' | 'defense' | 'control' | 'gk
 
 export interface SkillDefinition {
   name: string;
+  /** レア（金色）上位版の固有名称（性格・特性はなし） */
+  rareName?: string;
   category: SkillCategory;
-  /** 通常(銀)→プラス＋(金)の上位版を持つか（性格・特性はfalse） */
+  /** 通常(銀)→レア(金)の上位版を持つか（性格・特性はfalse） */
   hasPlus: boolean;
   /** 通常版の効果説明（具体的な内部倍率・確率は伏せた表現） */
   desc: string;
-  /** プラス＋(金)の効果説明 */
+  /** レア(金)の効果説明 */
   plusDesc?: string;
   /** 出やすい地域（スカウト・地域色付け用） */
   preferredRegions?: Region[];
@@ -32,6 +34,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   // ===== シュート (5) =====
   {
     name: '高精度',
+    rareName: 'スナイパー',
     category: 'shooting',
     hasPlus: true,
     desc: 'ペナルティエリア内外からコースを突く正確なシュートを放ち、決定力が高まる。',
@@ -41,6 +44,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'パワーシュート',
+    rareName: 'キャノン砲',
     category: 'shooting',
     hasPlus: true,
     desc: 'エリア外からでも強烈な弾道のミドルシュートを撃ち込み、遠目からの得点を狙える。',
@@ -50,6 +54,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '精密ヘディング',
+    rareName: '空中の覇者',
     category: 'shooting',
     hasPlus: true,
     desc: 'クロスやコーナーキックからのヘディング精度と威力が高まる。',
@@ -59,6 +64,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'セッター',
+    rareName: '魔球キッカー',
     category: 'shooting',
     hasPlus: true,
     desc: '直接フリーキックやコーナーキックの精度・変化が高まり、セットプレーの脅威が増す。',
@@ -68,6 +74,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'ゲームチェンジャー',
+    rareName: '千両役者',
     category: 'shooting',
     hasPlus: true,
     desc: '試合終盤や接戦の局面で勝負強さを発揮し、トリッキーな一撃で流れを変える。',
@@ -79,6 +86,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   // ===== パス (5) =====
   {
     name: '鋭いパス',
+    rareName: '針穴の魔術師',
     category: 'passing',
     hasPlus: true,
     desc: 'DFラインの背後を突き刺すスルーパスの精度が高く、高速カウンターの起点になる。',
@@ -88,6 +96,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'ティキタカ',
+    rareName: 'マエストロ',
     category: 'passing',
     hasPlus: true,
     desc: '狭い局面でもダイレクトなショートパスを正確に繋ぎ、中盤支配と中央崩しを強化。',
@@ -97,6 +106,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'ロブの達人',
+    rareName: '神眼フィード',
     category: 'passing',
     hasPlus: true,
     desc: '正確なロングフィードと浮き球パスで一気にサイドや前線へ展開できる。',
@@ -106,6 +116,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '大胆なパス',
+    rareName: '黄金のクロス',
     category: 'passing',
     hasPlus: true,
     desc: '速く曲がる高精度クロスを供給し、サイド攻撃からの決定機を大きく増やす。',
@@ -115,6 +126,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '独創',
+    rareName: 'ファンタジスタ',
     category: 'passing',
     hasPlus: true,
     desc: '相手の意表を突く創造的なラストパスで、堅い守備ブロックに風穴を開ける。',
@@ -126,6 +138,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   // ===== ディフェンス (5) =====
   {
     name: '予測',
+    rareName: '鉄壁の読み',
     category: 'defense',
     hasPlus: true,
     desc: '相手の動きを先読みしたクリーンなタックルで、確実に足元からボールを奪い取る。',
@@ -135,6 +148,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'パスカット',
+    rareName: '完全遮断',
     category: 'defense',
     hasPlus: true,
     desc: '広い予測範囲で相手のパスコースを遮断し、中盤・最終ラインでインターセプトを量産。',
@@ -144,6 +158,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'ブロック',
+    rareName: '不落の防波堤',
     category: 'defense',
     hasPlus: true,
     desc: 'シュートコースへ素早く身体を投げ出し、決定的な一撃をゴール前で防ぐ。',
@@ -153,6 +168,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '空中要塞',
+    rareName: '絶対制空',
     category: 'defense',
     hasPlus: true,
     desc: '守備時の空中戦で圧倒的な高さを誇り、相手のクロスやセットプレーを跳ね返す。',
@@ -162,6 +178,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'ブルーザー',
+    rareName: '鋼鉄の潰し屋',
     category: 'defense',
     hasPlus: true,
     desc: '力強いボディコンタクトでボールホルダーを押し出し、フィジカル勝負で奪い切る。',
@@ -173,6 +190,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   // ===== コントロール＆運動量 (5) =====
   {
     name: 'テクニカル',
+    rareName: '魔術ドリブル',
     category: 'control',
     hasPlus: true,
     desc: '細かなボールタッチと鋭い切り返しで、狭いエリアでも相手DFをかわして運べる。',
@@ -182,6 +200,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '迅速',
+    rareName: '電光石火',
     category: 'control',
     hasPlus: true,
     desc: 'トップスピードに乗った縦へのドリブル突破で相手DFを置き去りにする。',
@@ -191,6 +210,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'トラッパー',
+    rareName: '至高のトラップ',
     category: 'control',
     hasPlus: true,
     desc: '難しいパスもピタリと足元に収め、次のシュートやパスへ滑らかに移行できる。',
@@ -200,6 +220,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'シールド',
+    rareName: '不動のキープ',
     category: 'control',
     hasPlus: true,
     desc: '相手の激しいプレスを受けても身体を上手く使ってボールを失わずキープできる。',
@@ -209,6 +230,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '容赦なし',
+    rareName: '鉄の心臓',
     category: 'control',
     hasPlus: true,
     desc: '試合終盤までスタミナが落ちにくく、ハイプレスや攻守の往復を支え続ける。',
@@ -220,6 +242,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   // ===== ゴールキーパー (4) =====
   {
     name: '1v1接近戦',
+    rareName: '至近距離の壁',
     category: 'gk',
     hasPlus: true,
     desc: '抜け出された相手へ果敢に間合いを詰め、至近距離のシュートを身体を張って防ぐ。',
@@ -229,6 +252,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '守護神',
+    rareName: '難攻不落',
     category: 'gk',
     hasPlus: true,
     desc: '鋭いダイビングでコースを突くミドルシュートや直接FKを指先で弾き出す。',
@@ -238,6 +262,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: 'クロス対応',
+    rareName: 'エリアの支配者',
     category: 'gk',
     hasPlus: true,
     desc: 'エリア内へのクロスやコーナーキックに力強く飛び出し、確実にキャッチ・クリアする。',
@@ -247,6 +272,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
   },
   {
     name: '遠方スロー',
+    rareName: '電撃フィード',
     category: 'gk',
     hasPlus: true,
     desc: 'キャッチ直後から素早く遠くへボールを配球し、相手の陣形が整う前に反撃を開始できる。',
@@ -268,7 +294,7 @@ export const SKILL_DEFS: SkillDefinition[] = [
     name: '鉄人',
     category: 'trait',
     hasPlus: false,
-    desc: '頑強な身体と高い自己管理で怪我をしにくく、連戦での疲労回復も早い。',
+    desc: '頑強な身体と高い自己管理で怪我をしにくく、連戦での疲労回復も早い。試合中の消耗も抑える。',
     preferredRegions: ['ENG', 'EAS', 'EEU'],
     gate: (p) => p.attributes.stamina >= 70,
   },
@@ -328,20 +354,32 @@ const LEGACY_SKILL_MAP: Record<string, string> = {
   クラッチプレーヤー: 'ゲームチェンジャー',
 };
 
+export const RARE_TO_BASE_MAP: Record<string, string> = {};
+export const BASE_TO_RARE_MAP: Record<string, string> = {};
+for (const def of SKILL_DEFS) {
+  if (def.hasPlus && def.rareName) {
+    RARE_TO_BASE_MAP[def.rareName] = def.name;
+    BASE_TO_RARE_MAP[def.name] = def.rareName;
+  }
+}
+
+/** 旧セーブデータの `*＋` 表記マイグレーション専用サフィックス */
 export const PLUS_SUFFIX = '＋';
 
 export function isPlusSkill(skill: string): boolean {
-  return typeof skill === 'string' && skill.endsWith(PLUS_SUFFIX);
+  if (typeof skill !== 'string') return false;
+  return Boolean(RARE_TO_BASE_MAP[skill]) || skill.endsWith(PLUS_SUFFIX);
 }
 
 export function baseSkillName(skill: string): string {
-  return isPlusSkill(skill) ? skill.slice(0, -PLUS_SUFFIX.length) : skill;
+  if (typeof skill !== 'string') return '';
+  if (RARE_TO_BASE_MAP[skill]) return RARE_TO_BASE_MAP[skill];
+  return skill.endsWith(PLUS_SUFFIX) ? skill.slice(0, -PLUS_SUFFIX.length) : skill;
 }
 
 export function toPlusSkill(baseName: string): string {
   const b = baseSkillName(baseName);
-  const def = SKILL_DEF_MAP[b];
-  return def && def.hasPlus ? `${b}${PLUS_SUFFIX}` : b;
+  return BASE_TO_RARE_MAP[b] || b;
 }
 
 export function getSkillDef(skill: string): SkillDefinition | undefined {
@@ -361,18 +399,25 @@ export function getSkillDescription(skill: string): string {
   return def.desc;
 }
 
-/** 特定スキルの所持レベルを返す（0: なし / 1: 通常(銀) / 2: プラス＋(金)） */
+/** 特定スキルの所持レベルを返す（0: なし / 1: 通常(銀) / 2: レア(金)） */
 export function getSkillLevel(skills: string[] | undefined, baseName: string): 0 | 1 | 2 {
   if (!skills || skills.length === 0) return 0;
-  if (skills.includes(`${baseName}${PLUS_SUFFIX}`)) return 2;
+  const rare = BASE_TO_RARE_MAP[baseName];
+  if ((rare && skills.includes(rare)) || skills.includes(`${baseName}${PLUS_SUFFIX}`)) return 2;
   if (skills.includes(baseName)) return 1;
   return 0;
 }
 
-/** チームXI内の特定スキル合計パワー（通常=1, 金＋=2） */
+/** 特定スキルの非線形パワー係数（0: なし / 1.0: 通常(銀) / 2.8: レア(金)） */
+export function getSkillPower(skills: string[] | undefined, baseName: string): number {
+  const lv = getSkillLevel(skills, baseName);
+  return lv === 2 ? 2.8 : lv === 1 ? 1.0 : 0;
+}
+
+/** チームXI内の特定スキル合計パワー（通常=1.0, レア(金)=2.8） */
 export function sumSkillPower(xi: { skills?: string[] }[], baseName: string): number {
   let sum = 0;
-  for (const p of xi) sum += getSkillLevel(p.skills, baseName);
+  for (const p of xi) sum += getSkillPower(p.skills, baseName);
   return sum;
 }
 
@@ -381,8 +426,8 @@ export function countPlusSkills(skills: string[] | undefined): number {
 }
 
 /**
- * スキル配列を正規化・旧スキル移行・重複除去（同じスキルの銀と金があれば金＋に統合）
- * 金＋を先頭、通常、特性の順で見やすく整列する
+ * スキル配列を正規化・旧スキル移行（旧名称および旧`*＋`表記→新レア名称）・重複除去
+ * レア(金)を先頭、通常(銀)、特性の順で見やすく整列する
  */
 export function normalizeSkills(raw: string[] | undefined): string[] {
   if (!Array.isArray(raw)) return [];
@@ -394,7 +439,7 @@ export function normalizeSkills(raw: string[] | undefined): string[] {
     const mappedBase = LEGACY_SKILL_MAP[rawBase] || rawBase;
     const def = SKILL_DEF_MAP[mappedBase];
     if (!def) continue;
-    const finalName = plus && def.hasPlus ? `${mappedBase}${PLUS_SUFFIX}` : mappedBase;
+    const finalName = plus && def.hasPlus ? toPlusSkill(mappedBase) : mappedBase;
     const prev = bestByBase.get(mappedBase);
     if (!prev || (!isPlusSkill(prev) && isPlusSkill(finalName))) {
       bestByBase.set(mappedBase, finalName);
@@ -410,9 +455,9 @@ export interface InheritableSkillOption {
   /** ベーススキル名 */
   baseName: string;
   /**
-   * - upgrade_plus: 弟子が既に銀を持っており、師匠の金＋指導で金＋へ進化可能
-   * - from_plus: 師匠が金＋を持ち、弟子は未習得（原則まず銀を習得、ごく稀に直接金＋開眼）
-   * - normal: 師匠が通常(銀)を持ち、弟子は未習得
+   * - upgrade_plus: 弟子が既に下位スキルを持っており、レアスキルへの継承確率UP
+   * - from_plus: 師匠がレアスキルを持ち、弟子は未所持（下位なしでも低確率で直接継承）
+   * - normal: 師匠が通常(銀)を持ち、弟子は未所持
    * - trait: 性格・特性の継承
    */
   kind: 'upgrade_plus' | 'from_plus' | 'normal' | 'trait';
@@ -420,8 +465,18 @@ export interface InheritableSkillOption {
   previewLabel: string;
 }
 
+/** 師弟関係の継承確率（内部計算用：UIには具体値を露出しない） */
+export function getMentoringInheritRate(
+  kind: InheritableSkillOption['kind'],
+  sameGroup: boolean
+): number {
+  if (kind === 'from_plus') return sameGroup ? 0.09 : 0.07;
+  if (kind === 'upgrade_plus') return sameGroup ? 0.17 : 0.13;
+  return sameGroup ? 0.22 : 0.17;
+}
+
 /**
- * 師弟関係で継承・進化可能なスキル一覧を算出（師弟で増える分は上限なし！）
+ * 師弟関係で継承・進化可能なスキル一覧を算出（師弟で増える分は上限なし）
  */
 export function getInheritableSkillOptions(
   mentorSkills: string[] | undefined,
@@ -439,24 +494,25 @@ export function getInheritableSkillOptions(
     if (!def) continue;
 
     if (mLv === 2) {
-      if (yLv === 2) continue; // 既に金＋所持
+      if (yLv === 2) continue; // 既にレア所持
+      const rareName = toPlusSkill(base);
       if (yLv === 1) {
         list.push({
           mentorSkill: ms,
           baseName: base,
           kind: 'upgrade_plus',
-          previewLabel: `${base} → ${base}${PLUS_SUFFIX}（金へ進化）`,
+          previewLabel: `${base} → ${rareName}（下位所持・継承率UP）`,
         });
       } else {
         list.push({
           mentorSkill: ms,
           baseName: base,
           kind: 'from_plus',
-          previewLabel: `${base}（極稀に${base}${PLUS_SUFFIX}開眼）`,
+          previewLabel: `${rareName}（レア直接継承・低確率）`,
         });
       }
     } else {
-      if (yLv >= 1) continue; // 既に銀以上所持
+      if (yLv >= 1) continue; // 既に通常以上所持
       list.push({
         mentorSkill: ms,
         baseName: base,
@@ -472,25 +528,25 @@ export function getInheritableSkillOptions(
 export function applyInheritedSkill(
   menteeSkills: string[],
   option: InheritableSkillOption,
-  directPlusRoll: number
+  _unusedRoll = 0
 ): { nextSkills: string[]; gainedSkill: string; upgraded: boolean; directPlus: boolean } {
   const next = [...normalizeSkills(menteeSkills)];
   if (option.kind === 'upgrade_plus') {
-    const plusName = toPlusSkill(option.baseName);
+    const rareName = toPlusSkill(option.baseName);
     const filtered = next.filter((s) => baseSkillName(s) !== option.baseName);
-    filtered.push(plusName);
-    return { nextSkills: normalizeSkills(filtered), gainedSkill: plusName, upgraded: true, directPlus: false };
+    filtered.push(rareName);
+    return { nextSkills: normalizeSkills(filtered), gainedSkill: rareName, upgraded: true, directPlus: false };
   }
-  if (option.kind === 'from_plus' && directPlusRoll < 0.14) {
-    const plusName = toPlusSkill(option.baseName);
-    next.push(plusName);
-    return { nextSkills: normalizeSkills(next), gainedSkill: plusName, upgraded: false, directPlus: true };
+  if (option.kind === 'from_plus') {
+    const rareName = toPlusSkill(option.baseName);
+    next.push(rareName);
+    return { nextSkills: normalizeSkills(next), gainedSkill: rareName, upgraded: false, directPlus: true };
   }
   next.push(option.baseName);
   return { nextSkills: normalizeSkills(next), gainedSkill: option.baseName, upgraded: false, directPlus: false };
 }
 
-/** 選手生成時の自然スキル抽選（自然枠は最大4個まで、金＋は限られた選手のみ） */
+/** 選手生成時の自然スキル抽選（自然枠は最大4個まで、レア(金)は限られた選手のみ） */
 export function rollGeneratedSkills(params: {
   mainPosition: Position;
   age: number;
@@ -537,10 +593,10 @@ export function rollGeneratedSkills(params: {
     pickedDefs.push(cand);
   }
 
-  // ===== レア金スキル「＋」抽選（限られた選手のみ！） =====
+  // ===== レア(金)スキル抽選（限られた選手のみ） =====
   let plusChance = 0;
   if (isAcademy) {
-    // アカデミーはごく稀に「世代の宝」として金＋持ちが誕生（天才型や超逸材に限定）
+    // アカデミーはごく稀に「世代の宝」としてレア(金)持ちが誕生（天才型や超逸材に限定）
     if (growthType === 'genius' && potentialAbility >= 85) plusChance = 0.08;
     else if (potentialAbility >= 88) plusChance = 0.04;
     else if (potentialAbility >= 83) plusChance = 0.015;
@@ -555,12 +611,12 @@ export function rollGeneratedSkills(params: {
 
   const result: string[] = [];
   let plusAssigned = 0;
-  // 最大金＋数（通常1個、OVR86以上の超ワールドクラスのみ極稀に2個）
+  // 最大レア(金)数（通常1個、OVR86以上の超ワールドクラスのみ極稀に2個）
   const maxPlus = !isAcademy && ovr >= 86 ? 2 : 1;
 
   for (const def of pickedDefs) {
     if (def.hasPlus && plusAssigned < maxPlus && Math.random() < plusChance) {
-      result.push(`${def.name}${PLUS_SUFFIX}`);
+      result.push(toPlusSkill(def.name));
       plusAssigned++;
       plusChance *= 0.22; // 2個目は極めて希少
     } else {
@@ -568,12 +624,12 @@ export function rollGeneratedSkills(params: {
     }
   }
 
-  // アカデミー超逸材・市場目玉でスキル0個だったが金＋抽選に当選した場合は適性プレイスタイルを1つ金＋で付与
+  // アカデミー超逸材・市場目玉でスキル0個だったがレア抽選に当選した場合は適性プレイスタイルを1つレアで付与
   if (plusAssigned === 0 && plusChance > 0 && Math.random() < plusChance * 0.45 && result.length < maxNatural) {
     const plusCands = eligible.filter((d) => d.hasPlus && !usedNames.has(d.name));
     if (plusCands.length > 0) {
       const chosen = plusCands[Math.floor(Math.random() * plusCands.length)];
-      result.push(`${chosen.name}${PLUS_SUFFIX}`);
+      result.push(toPlusSkill(chosen.name));
     }
   }
 

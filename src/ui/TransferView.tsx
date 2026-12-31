@@ -1,6 +1,6 @@
 import { formatMoney, GROWTH_TYPE_LABELS } from "../engine/constants";
 import React, { useState } from 'react';
-import { Building2, Coins, Globe, Plane, RefreshCw, Search, UserPlus } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, Coins, Globe, Info, Plane, RefreshCw, Search, UserPlus } from 'lucide-react';
 import { REGION_CONFIG, REGION_UNLOCK_LV } from '../engine/constants';
 import { estimateValueEurM } from '../engine/generator';
 import {
@@ -292,9 +292,6 @@ export const TransferView: React.FC = () => {
                     {p.isHomegrown && (
                       <span className="ml-1 px-1 rounded bg-sky-500/20 text-sky-300 text-[10px]">HG</span>
                     )}
-                    {p.age >= 28 && hasGold && (
-                      <span className="ml-1 px-1 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">師匠候補</span>
-                    )}
                   </td>
                   <td className="py-2 px-1.5 text-slate-300 font-mono whitespace-nowrap">
                     {REGION_CONFIG[p.region].name} / {p.age}歳 / {p.heightCm}cm
@@ -354,7 +351,7 @@ export const TransferView: React.FC = () => {
                       <button
                         onClick={() => {
                           const res = buyMarketCandidate(c.id);
-                          if (res.ok) flash('ok', `🤝 ${p.name} を完全移籍で獲得しました！`);
+                          if (res.ok) flash('ok', `${p.name} を完全移籍で獲得しました！`);
                           else flash('err', res.error || '獲得失敗');
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
@@ -384,7 +381,10 @@ export const TransferView: React.FC = () => {
         {/* レンタル修行のメリット・デメリット解説 */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] leading-relaxed">
           <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-1">
-            <div className="font-bold text-emerald-300">✅ レンタル修行のメリット</div>
+            <div className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              レンタル修行のメリット
+            </div>
             <ul className="list-disc pl-4 space-y-0.5 text-slate-200">
               <li>毎節レギュラーとして実戦経験を積めるため、ベンチ外で過ごすより<b>大きく成長しやすい</b>。</li>
               <li>レンタル期間中は年次決算の<b>年俸負担から除外</b>され、経営にも有利。</li>
@@ -392,7 +392,10 @@ export const TransferView: React.FC = () => {
             </ul>
           </div>
           <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-1">
-            <div className="font-bold text-rose-300">⚠️ デメリット・注意点</div>
+            <div className="inline-flex items-center gap-1.5 font-bold text-rose-300">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              デメリット・注意点
+            </div>
             <ul className="list-disc pl-4 space-y-0.5 text-slate-200">
               <li>シーズン終了まで自クラブの試合に起用不可（途中呼び戻し不可）。</li>
               <li>放出時に<b>師弟関係が自動解除</b>され、期間中は師弟を組めません。</li>
@@ -400,8 +403,9 @@ export const TransferView: React.FC = () => {
             </ul>
           </div>
         </div>
-        <div className="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-3 py-1.5">
-          💡 <b>おすすめ対象</b>：「23歳以下でポテンシャルが高いのに、トップのスタメン・ベンチ枠に入れない若手」
+        <div className="inline-flex items-center gap-1.5 w-full text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-3 py-1.5">
+          <Info className="w-3.5 h-3.5 shrink-0" />
+          <span><b>おすすめ対象</b>：「23歳以下でポテンシャルが高いのに、トップのスタメン・ベンチ枠に入れない若手」</span>
         </div>
 
         <table className="w-full text-left border-collapse min-w-[740px]">
@@ -444,8 +448,9 @@ export const TransferView: React.FC = () => {
                   </td>
                   <td className="py-1.5 px-1.5">
                     {p.isLoanedOut ? (
-                      <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">
-                        ✈️ 武者修行中 ({p.loanApps || 0}試 {p.loanGoals || 0}G)
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">
+                        <Plane className="w-3 h-3 shrink-0" />
+                        武者修行中 ({p.loanApps || 0}試 {p.loanGoals || 0}G)
                       </span>
                     ) : (
                       <span className="text-slate-400">今季 {p.seasonApps}試出場</span>
@@ -462,7 +467,7 @@ export const TransferView: React.FC = () => {
                           <button
                             onClick={() => {
                               const res = sendPlayerOnLoan(p.id);
-                              if (res.ok) flash('ok', `✈️ ${p.name} を1シーズン武者修行へ送り出しました！`);
+                              if (res.ok) flash('ok', `${p.name} を1シーズン武者修行へ送り出しました！`);
                               else flash('err', res.error || '放出不可');
                             }}
                             className="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 font-semibold cursor-pointer"

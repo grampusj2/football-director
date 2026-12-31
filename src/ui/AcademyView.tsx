@@ -276,8 +276,9 @@ export const AcademyView: React.FC = () => {
                         <span className="font-mono text-emerald-400 mr-1.5">{p.mainPosition}</span>
                         {p.name}
                         {goldSks.length > 0 && (
-                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/70 text-amber-200 text-[10px] font-black">
-                            ★稀代の逸材
+                          <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/70 text-amber-200 text-[10px] font-bold align-middle">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            稀代の逸材
                           </span>
                         )}
                       </span>
@@ -442,7 +443,7 @@ export const AcademyView: React.FC = () => {
                         <button
                           onClick={() => {
                             const res = promoteAcademyPlayer(p.id);
-                            if (res.ok) flash('ok', `🌟 ${p.name} をトップチームへ昇格させました！`);
+                            if (res.ok) flash('ok', `${p.name} をトップチームへ昇格させました！`);
                             else flash('err', res.error || '昇格できませんでした');
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"

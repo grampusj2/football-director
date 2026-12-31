@@ -287,9 +287,9 @@ export const HomeView: React.FC = () => {
               </h2>
               <p className="text-xs text-slate-400 mt-1">
                 {myClub.division === 'D2' && myRowIdx < 2
-                  ? '🎉 2位以内確定！来シーズンから1部（プレミア）へ自動昇格＆放映権料大幅増額！'
+                  ? '2位以内確定！来シーズンから1部（プレミア）へ自動昇格＆放映権料大幅増額！'
                   : myClub.division === 'D1' && myRowIdx === 0
-                  ? '🏆 D1リーグ優勝おめでとうございます！！'
+                  ? 'D1リーグ優勝おめでとうございます！'
                   : '年次決算・昇降格・レンタル帰還・加齢処理を行って次シーズンへ進みましょう。'}
               </p>
               {graduatingU18Count > 0 && (

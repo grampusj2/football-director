@@ -551,7 +551,7 @@ export function startNextSeason(
       season: season + 1,
       round: 1,
       category: 'season',
-      title: `🎉 悲願のD1（プレミア）昇格＆放映権ボーナス ${formatMoney(65, true)}！`,
+      title: `悲願のD1（プレミア）昇格＆放映権ボーナス ${formatMoney(65, true)}！`,
       detail: `予算が ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ大幅増額されました！`,
     });
   } else if (relegatedIds.includes(prevState.playerClubId)) {

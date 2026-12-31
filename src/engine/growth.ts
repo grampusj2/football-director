@@ -21,6 +21,7 @@ import {
   baseSkillName,
   countPlusSkills,
   getInheritableSkillOptions,
+  getMentoringInheritRate,
   getSkillDef,
   isPlusSkill,
   normalizeSkills,
@@ -166,7 +167,7 @@ export function processWeeklyPlayerDevelopment(opts: {
           ? 4 + Math.floor(Math.random() * 5)
           : 2 + Math.floor(Math.random() * 4);
         p.potentialAbility = Math.min(95, p.potentialAbility + boost);
-        // 覚醒時、所持している通常プレイスタイルがごく稀に金＋へ自力進化
+        // 覚醒時、所持している通常プレイスタイルがごく稀にレア(金)へ自力進化
         let evolvedPlus = '';
         const silverCands = normalizeSkills(p.skills).filter((s) => !isPlusSkill(s) && getSkillDef(s)?.hasPlus);
         if (silverCands.length > 0 && Math.random() < 0.18) {
@@ -181,7 +182,7 @@ export function processWeeklyPlayerDevelopment(opts: {
             season,
             round,
             category: 'growth',
-            title: evolvedPlus ? `⚡ ${p.name} がブレイク覚醒＆「${evolvedPlus}」開眼！` : `⚡ ${p.name} がブレイク覚醒！`,
+            title: evolvedPlus ? `${p.name} がブレイク覚醒＆「${evolvedPlus}」開眼！` : `${p.name} がブレイク覚醒！`,
             detail: evolvedPlus
               ? `連続好パフォーマンスにより殻を破り、レアスキル「${evolvedPlus}」を会得！飛躍的な成長期に入ります。`
               : `連続好パフォーマンスにより殻を破りました！潜在能力の壁を超え、飛躍的な成長期に入ります。`,
@@ -424,7 +425,7 @@ export function applyWeeklyMentoringBoost(club: Club, players: Record<string, Pl
   }
 }
 
-/** シーズン終了時のメンタリング継承・加齢・レア金＋循環・引退・履歴保存処理 */
+/** シーズン終了時のメンタリング継承・加齢・レア(金)循環・引退・履歴保存処理 */
 export function processSeasonEndDevelopment(opts: {
   clubs: Record<string, Club>;
   players: Record<string, Player>;
@@ -446,21 +447,21 @@ export function processSeasonEndDevelopment(opts: {
       if (options.length === 0) continue;
 
       const sameGrp = sameMentoringGroup(mentor.mainPosition, mentee.mainPosition);
-      // 現行0.35の半分ベース(約0.175、同系統ならわずかに通りやすい)
-      const baseRate = sameGrp ? 0.20 : 0.16;
       const chosen = pick(options);
-      const inheritRate = chosen.kind === 'upgrade_plus' ? baseRate * 0.78 : baseRate;
+      const inheritRate = getMentoringInheritRate(chosen.kind, sameGrp);
       if (Math.random() < inheritRate) {
-        const res = applyInheritedSkill(mentee.skills, chosen, Math.random());
+        const res = applyInheritedSkill(mentee.skills, chosen);
         mentee.skills = res.nextSkills;
         if (club.id === playerClubId) {
           const title = res.upgraded
-            ? `✨ 師弟進化：${mentee.name} がレアスキル「${res.gainedSkill}」へ昇格！`
+            ? `師弟進化：${mentee.name} がレアスキル「${res.gainedSkill}」へ昇格`
             : res.directPlus
-            ? `✨ 師弟開眼：${mentee.name} がレアスキル「${res.gainedSkill}」を一挙習得！`
-            : `師弟継承：${mentee.name} が「${res.gainedSkill}」を習得！`;
+            ? `師弟開眼：${mentee.name} がレアスキル「${res.gainedSkill}」を直接継承`
+            : `師弟継承：${mentee.name} が「${res.gainedSkill}」を習得`;
           const detail = res.upgraded
-            ? `${mentor.name} からの指導により、得意スキルが上位版（金＋）へと進化しました。`
+            ? `${mentor.name} からの指導により、下位スキル「${chosen.baseName}」が金色のレアスキルへ昇華しました。`
+            : res.directPlus
+            ? `${mentor.name} からの直接指導により、稀少な金色のレアスキルを受け継ぎました。`
             : `${mentor.name} からのメンタリング指導が実を結びました。`;
           newsOut.push({
             id: nextId('news'),
@@ -475,7 +476,7 @@ export function processSeasonEndDevelopment(opts: {
     }
   }
 
-  // 2. 全選手の履歴記録・加齢・レア金＋世代循環・引退判定
+  // 2. 全選手の履歴記録・加齢・レア(金)世代循環・引退判定
   const retiredIds: { id: string; clubId: string; pos: Position; name: string }[] = [];
   for (const p of Object.values(players)) {
     const club = clubs[p.clubId];
@@ -517,7 +518,7 @@ export function processSeasonEndDevelopment(opts: {
     p.wageAnnualEurM = estimateWageEurM(p);
     p.contractYearsLeft = Math.max(1, p.contractYearsLeft - 1);
 
-    // レア金スキル「＋」の世代循環（トップスター層の自然開眼）
+    // レア(金)スキルの世代循環（トップスター層の自然開眼）
     if (p.age >= 22 && p.age <= 29 && countPlusSkills(p.skills) === 0 && p.ovr >= 80) {
       const masteryProb = p.ovr >= 85 ? 0.15 : p.ovr >= 82 ? 0.075 : 0.025;
       if (Math.random() < masteryProb) {
@@ -548,7 +549,7 @@ export function processSeasonEndDevelopment(opts: {
             season: season + 1,
             round: 1,
             category: 'growth',
-            title: `🌟 ワールドクラス開眼：${p.name} が「${gained}」を会得！`,
+            title: `ワールドクラス開眼：${p.name} が「${gained}」を会得！`,
             detail: `トップレベルでの活躍を経て、希少なレアスキルを自分のものにしました。`,
           });
         }
@@ -590,7 +591,7 @@ export function processSeasonEndDevelopment(opts: {
           season: season + 1,
           round: 1,
           category: 'growth',
-          title: `🎓 師弟卒業：${y.name} が23歳となりメンタリングを卒業`,
+          title: `師弟卒業：${y.name} が23歳となりメンタリングを卒業`,
           detail: `${m.name} からの指導期間を修了しました。`,
         });
       }

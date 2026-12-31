@@ -371,25 +371,35 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     }
   });
 
-  it('FC26準拠の厳選29スキル体系・レア金＋希少性・旧スキル移行・師弟上限なし進化が正常動作する', async () => {
+  it('FC26準拠の厳選29スキル体系・固有レア名称24種・旧セーブ移行・新師弟継承ルール・ビルドアップ戦術が正常動作する', async () => {
     const {
       SKILL_DEFS,
       applyInheritedSkill,
       countPlusSkills,
       getInheritableSkillOptions,
+      getMentoringInheritRate,
+      getSkillPower,
       normalizeSkills,
+      toPlusSkill,
     } = await import('../skills');
+    const { calcTacticModifier, calcTeamLineRatings, createLiveMatch } = await import('../match');
     const { generateAcademyProspect } = await import('../academy');
 
-    // 厳選29種（負傷癖なし）
+    // 厳選29種（負傷癖なし）・hasPlus 24種すべてに固有rareNameがあり「＋」を含まない
     expect(SKILL_DEFS.length).toBe(29);
     expect(SKILL_DEFS.some((d) => d.name === '負傷癖')).toBe(false);
+    const plusDefs = SKILL_DEFS.filter((d) => d.hasPlus);
+    expect(plusDefs.length).toBe(24);
+    const rareNames = plusDefs.map((d) => d.rareName);
+    expect(rareNames.every((rn) => Boolean(rn) && !rn!.includes('＋'))).toBe(true);
+    expect(new Set(rareNames).size).toBe(24);
+    expect(toPlusSkill('高精度')).toBe('スナイパー');
 
-    // 旧スキル移行＆銀金重複の金＋統合
+    // 旧スキル名および旧`*＋`表記の自動移行＆銀金重複のレア統合
     const migrated = normalizeSkills(['決定機の鬼', '高精度＋', '無尽蔵の肺', 'キャプテンシー', '決定機の鬼']);
-    expect(migrated).toEqual(['高精度＋', '容赦なし', 'リーダーシップ']);
+    expect(migrated).toEqual(['スナイパー', '容赦なし', 'リーダーシップ']);
 
-    // 自然生成は4個上限かつレア金＋は限られた選手のみ
+    // 自然生成は4個上限かつレア(金)は限られた選手のみ
     const state = createNewGame('emkg');
     const allP = Object.values(state.players);
     for (const p of allP) {
@@ -399,24 +409,60 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(goldHolders.length).toBeGreaterThan(0);
     expect(goldHolders.length).toBeLessThan(allP.length * 0.25);
 
-    // 師弟関係：弟子が既に4個持っていても上限なしで継承＆銀→金＋進化できること
-    const mentorSkills = ['高精度＋', '鋭いパス', 'リーダーシップ'];
+    // 師弟関係：弟子が4個所持でも上限なしで継承可／下位未所持でも直接レア継承でき、下位所持の方が高確率
+    const mentorSkills = ['スナイパー', '針穴の魔術師', '鋭いパス', 'リーダーシップ'];
     const menteeSkills = ['高精度', '迅速', 'トラッパー', 'ティキタカ'];
     const opts = getInheritableSkillOptions(mentorSkills, menteeSkills);
     const upgradeOpt = opts.find((o) => o.kind === 'upgrade_plus');
-    const newOpt = opts.find((o) => o.baseName === '鋭いパス');
+    const directOpt = opts.find((o) => o.baseName === '鋭いパス' && o.kind === 'from_plus');
+    const normalOpt = opts.find((o) => o.kind === 'trait');
     expect(upgradeOpt).toBeTruthy();
-    expect(newOpt).toBeTruthy();
+    expect(directOpt).toBeTruthy();
+    expect(normalOpt).toBeTruthy();
 
-    const afterNew = applyInheritedSkill(menteeSkills, newOpt!, 0.99);
-    expect(afterNew.nextSkills.length).toBe(5); // 師弟分は4個上限を超えて増える！
-    const afterUpgrade = applyInheritedSkill(afterNew.nextSkills, upgradeOpt!, 0.99);
+    // 確率順序：下位未所持レア < 下位所持レア < 通常/特性（同系統・異系統とも）
+    expect(getMentoringInheritRate('from_plus', true)).toBeLessThan(getMentoringInheritRate('upgrade_plus', true));
+    expect(getMentoringInheritRate('upgrade_plus', true)).toBeLessThan(getMentoringInheritRate('normal', true));
+    expect(getMentoringInheritRate('from_plus', false)).toBeLessThan(getMentoringInheritRate('upgrade_plus', false));
+    expect(getMentoringInheritRate('upgrade_plus', false)).toBeLessThan(getMentoringInheritRate('normal', false));
+
+    // from_plus は下位未所持でも直接レアスキルが付与されること（ロール値に依らない）
+    const afterDirect = applyInheritedSkill(menteeSkills, directOpt!, 0.99);
+    expect(afterDirect.directPlus).toBe(true);
+    expect(afterDirect.gainedSkill).toBe('針穴の魔術師');
+    expect(afterDirect.nextSkills).toContain('針穴の魔術師');
+    expect(afterDirect.nextSkills.length).toBe(5);
+
+    // upgrade_plus は下位スキルをレアスキルに昇格・置換すること
+    const afterUpgrade = applyInheritedSkill(afterDirect.nextSkills, upgradeOpt!, 0.99);
     expect(afterUpgrade.upgraded).toBe(true);
-    expect(afterUpgrade.nextSkills).toContain('高精度＋');
+    expect(afterUpgrade.nextSkills).toContain('スナイパー');
     expect(afterUpgrade.nextSkills).not.toContain('高精度');
     expect(afterUpgrade.nextSkills.length).toBe(5);
 
-    // アカデミーからもごく稀にレア金＋持ちが誕生し得る（多数試行で検証）
+    // ビルドアップ戦術差（short vs direct）
+    const baseTac = { formation: '4-3-3' as const, attack: 'balanced' as const, route: 'balanced' as const, line: 'mid' as const, press: 'mid' as const, build: 'short' as const, lineupIds: [], benchIds: [] };
+    const highPressOpp = { ...baseTac, press: 'high' as const };
+    const shortMod = calcTacticModifier(baseTac, highPressOpp);
+    const directMod = calcTacticModifier({ ...baseTac, build: 'direct' }, highPressOpp);
+    expect(shortMod.mid).toBeGreaterThan(directMod.mid);
+    expect(directMod.att).toBeGreaterThan(shortMod.att);
+
+    // 非線形パワー係数（通常1.0 vs レア2.8）＆ラインレーティングでの優位性
+    expect(getSkillPower(['高精度'], '高精度')).toBe(1.0);
+    expect(getSkillPower(['スナイパー'], '高精度')).toBe(2.8);
+    const fx = state.fixtures.find((f) => f.season === 1 && f.round === 1)!;
+    const lm = createLiveMatch(fx, state.clubs, state.players);
+    const xiBase = lm.hXI.map((p) => ({ ...p, skills: [] as string[] }));
+    const xiSilver = xiBase.map((p, i) => (i === 9 ? { ...p, skills: ['高精度'] } : p));
+    const xiGold = xiBase.map((p, i) => (i === 9 ? { ...p, skills: ['スナイパー'] } : p));
+    const rBase = calcTeamLineRatings(xiBase, baseTac, baseTac);
+    const rSilver = calcTeamLineRatings(xiSilver, baseTac, baseTac);
+    const rGold = calcTeamLineRatings(xiGold, baseTac, baseTac);
+    expect(rSilver.att).toBeGreaterThan(rBase.att);
+    expect(rGold.att - rBase.att).toBeGreaterThan((rSilver.att - rBase.att) * 2.5);
+
+    // アカデミーからもごく稀にレア(金)持ちが誕生し得る（多数試行で検証）
     let academyGoldCount = 0;
     for (let i = 0; i < 400; i++) {
       const pr = generateAcademyProspect({
@@ -461,7 +507,7 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(after2.round).toBe(2);
   });
 
-  it('30シーズン長期耐久検証：クラッシュ0・人数/GK安全網・セーブ容量一定・OVR/金＋/得点率安定', async () => {
+  it('30シーズン長期耐久検証：クラッシュ0・人数/GK安全網・セーブ容量一定・OVR/レア(金)/得点率安定', async () => {
     const { autoSimulateRounds } = await import('../season');
     const { countPlusSkills } = await import('../skills');
 

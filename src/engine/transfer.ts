@@ -114,7 +114,7 @@ export function generateTransferMarket(scoutLv: number, clubDiv: 'D1' | 'D2'): M
     const region = pick(unlockedRegions);
     const pos = pick(positions);
     const isYoungGem = i < 6;
-    // 1〜2枠は師匠要員にもなる「熟練の名手（29〜33歳）」枠としてレア金＋持ちが出やすい
+    // 1〜2枠は師匠要員にもなる「熟練の名手（29〜33歳）」枠としてレア(金)持ちが出やすい
     const isVeteranMentor = i === 16 || (i === 17 && scoutLv >= 3);
     const isStarSlot = i === 15 && (clubDiv === 'D1' || scoutLv >= 3);
     const age = isYoungGem
@@ -210,7 +210,7 @@ export function maybeGenerateIncomingOffers(opts: {
     season,
     round,
     category: 'transfer',
-    title: `💰 移籍オファー到着：${target.name} に ${formatMoney(offerEurM)}！`,
+    title: `移籍オファー到着：${target.name} に ${formatMoney(offerEurM)}！`,
     detail: `${buyer.name} が ${target.name}（${target.age}歳・OVR ${Math.round(target.ovr)}）の獲得を打診してきました。移籍・経営画面で回答できます。`,
   });
 

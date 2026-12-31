@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Dumbbell, GraduationCap, Trash2 } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, Dumbbell, GraduationCap, Info, Sparkles, Trash2 } from 'lucide-react';
 import {
   GROWTH_TYPE_LABELS,
   INDIVIDUAL_FOCUS_LIST,
@@ -126,11 +126,14 @@ export const TrainingView: React.FC = () => {
 
         {/* 師弟関係の効果・仕組み解説 */}
         <div className="p-3 rounded-lg bg-slate-950/90 border border-sky-500/30 space-y-1.5 text-[11px] leading-relaxed">
-          <div className="font-bold text-sky-400">💡 師弟関係（メンタリング）で得られる効果</div>
+          <div className="inline-flex items-center gap-1.5 font-bold text-sky-400">
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            師弟関係（メンタリング）で得られる効果
+          </div>
           <ul className="list-disc pl-4 space-y-0.5 text-slate-300">
-            <li><b>毎週の成長スピード＆メンタル吸収</b>：師匠のプロ意識が高いほど若手の成長を後押しします（同じポジション系統だとさらに相性抜群）。</li>
-            <li><b>プロ意識の上昇</b>：シーズン終了時に弟子の「プロ意識」が高まり、翌季以降の成長効率が向上します。</li>
-            <li><b>スキル継承＆レア金「＋」進化（上限なし）</b>：シーズン終了時に稀に師匠のスキルを受け継ぎます。<b>師弟で増える分は所持上限なし</b>。師匠がレア金「＋」を持ち弟子が通常版を持っている場合、金「＋」への進化チャンスが生まれます！</li>
+            <li>毎週の成長スピードUP＆メンタル吸収：師匠の「プロ意識」が高いほど若手の成長を後押しします（同じポジション系統だとさらに相性抜群）。</li>
+            <li>プロ意識の向上：オフシーズンに弟子のプロ意識が高まり、翌季以降の成長効率が向上します。</li>
+            <li>スキル継承：オフシーズンに稀に師匠のスキルを受け継ぎます。選手が稀に持っている金色のレアスキルは通常より低確率で引き継がれますが、その分強力です。</li>
           </ul>
         </div>
 
@@ -175,7 +178,7 @@ export const TrainingView: React.FC = () => {
                   const plusCnt = countPlusSkills(sks);
                   return (
                     <option key={m.id} value={m.id}>
-                      {plusCnt > 0 ? '★ ' : ''}[{m.mainPosition}] {m.name}（{m.age}歳 / 意識{m.professionalism} / スキル{sks.length}個{sks.length ? `:${sks.join('・')}` : ''}）
+                      {plusCnt > 0 ? '[レア] ' : ''}[{m.mainPosition}] {m.name}（{m.age}歳 / 意識{m.professionalism} / スキル{sks.length}個{sks.length ? `:${sks.join('・')}` : ''}）
                     </option>
                   );
                 })}
@@ -211,7 +214,10 @@ export const TrainingView: React.FC = () => {
             {/* 決定前の継承スキル・相性プレビュー */}
             {(selMentor || selMentee) && (
               <div className="p-3 rounded-lg bg-slate-950/90 border border-emerald-500/35 space-y-2 text-[11px]">
-                <div className="font-bold text-emerald-300">📋 師弟プレビュー（決定前確認）</div>
+                <div className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                  <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                  師弟プレビュー（決定前確認）
+                </div>
                 {selMentor && !selMentee && (
                   <div className="space-y-1.5 text-slate-300">
                     <div>
@@ -260,20 +266,24 @@ export const TrainingView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-slate-400 font-semibold">継承・進化候補（上限なし／シーズン終了時に抽選）：</span>
+                      <span className="text-slate-400 font-semibold">継承・進化候補（上限なし／オフシーズンに抽選）：</span>
                       {previewOptions.length > 0 ? (
                         previewOptions.map((opt) => (
                           <span
                             key={opt.mentorSkill}
-                            className={`px-2 py-0.5 rounded border font-bold ${
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-bold ${
                               opt.kind === 'upgrade_plus'
-                                ? 'border-amber-400/80 bg-amber-500/25 text-amber-200'
+                                ? 'border-amber-400/80 bg-amber-500/20 text-amber-200'
                                 : opt.kind === 'from_plus'
-                                ? 'border-amber-400/50 bg-emerald-500/20 text-amber-100'
+                                ? 'border-amber-400/50 bg-amber-500/10 text-amber-100'
                                 : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
                             }`}
                           >
-                            {opt.kind === 'upgrade_plus' ? '✨★ ' : '✨ '}
+                            {opt.kind === 'upgrade_plus' || opt.kind === 'from_plus' ? (
+                              <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                            ) : (
+                              <ArrowUpRight className="w-2.5 h-2.5 shrink-0" />
+                            )}
                             {opt.previewLabel}
                           </span>
                         ))
@@ -293,7 +303,7 @@ export const TrainingView: React.FC = () => {
                               key={sk}
                               skill={sk}
                               muted={!hasOpt}
-                              suffix={!hasOpt ? '（習得済）' : isUpgrade ? '（進化可）' : isPlusSkill(sk) ? '（レア）' : undefined}
+                              suffix={!hasOpt ? '（習得済）' : isUpgrade ? '（確率UP）' : isPlusSkill(sk) ? '（直接継承可）' : undefined}
                             />
                           );
                         })
@@ -332,9 +342,12 @@ export const TrainingView: React.FC = () => {
                 <td className="py-2 px-1.5">
                   <button
                     onClick={() => setSelectedPlayerId(p.id)}
-                    className="font-semibold text-slate-100 hover:text-emerald-400 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-emerald-400 cursor-pointer"
                   >
-                    {p.name} {p.awakened ? '⚡' : ''}
+                    <span>{p.name}</span>
+                    {p.awakened && (
+                      <span className="px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-bold">覚醒</span>
+                    )}
                   </button>
                 </td>
                 <td className="py-2 px-1.5 font-mono text-slate-400">

@@ -507,8 +507,8 @@ export const RosterView: React.FC = () => {
                                 レンタル中
                               </span>
                             ) : p.awakened ? (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
-                                ⚡覚醒済
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold">
+                                覚醒済
                               </span>
                             ) : (
                               <span className="text-slate-500">良好</span>

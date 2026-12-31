@@ -81,7 +81,7 @@ export function generateAcademyProspect(opts: {
   }
   player.seasonStartPa = player.potentialAbility;
 
-  // スタイル・天才型確定後にスキルを再抽選（ごく稀に金＋持ちの世代の宝が誕生！）
+  // スタイル・天才型確定後にスキルを再抽選（ごく稀にレア(金)持ちの世代の宝が誕生）
   player.skills = rollGeneratedSkills({
     mainPosition: player.mainPosition,
     age: player.age,
@@ -194,7 +194,7 @@ export function processWeeklyAcademy(opts: {
         season,
         round,
         category: 'academy',
-        title: `🎓 アカデミースカウト報告（原石${foundCount}名発掘）`,
+        title: `アカデミースカウト報告（原石${foundCount}名発掘）`,
         detail: `${m.region}地域での調査が完了しました。アカデミー画面から入団審査を行えます。`,
       });
     } else {

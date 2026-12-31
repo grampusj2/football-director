@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FastForward, Pause, Play, ArrowLeftRight, CheckCircle2, Flame, Shield, Scale } from 'lucide-react';
+import { FastForward, Pause, Play, ArrowLeftRight, CheckCircle2, Flame, Shield, Scale, Film, Tv, X } from 'lucide-react';
 import {
   applyLiveTactics,
   createLiveMatch,
@@ -393,7 +393,11 @@ export const MatchView: React.FC = () => {
                     }`}
                     title="ハイライト観戦：見どころだけじっくり22人動き再生・通常時間は高速進行"
                   >
-                    {watchMode === 'highlight' ? '🎬 ハイライト観戦' : '📺 フル観戦'}
+                    {watchMode === 'highlight' ? (
+                      <span className="inline-flex items-center gap-1"><Film className="w-3.5 h-3.5" />ハイライト観戦</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1"><Tv className="w-3.5 h-3.5" />フル観戦</span>
+                    )}
                   </button>
                   <button
                     onClick={handleSkip}
@@ -466,8 +470,9 @@ export const MatchView: React.FC = () => {
           <div className="bg-slate-900 border border-slate-700 rounded-xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-bold text-white">選手交代（残り {userSubsLeft}名・観戦中も実行可）</span>
-              <button onClick={() => setSubOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
-                閉じる ✕
+              <button onClick={() => setSubOpen(false)} className="inline-flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer">
+                <span>閉じる</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -481,9 +486,12 @@ export const MatchView: React.FC = () => {
                       subOutIdx === i ? 'bg-sky-500/20 border-sky-400' : 'bg-slate-950 border-slate-800'
                     }`}
                   >
-                    <span>
-                      <b className="font-mono text-emerald-400">{p.slotPos}</b> {p.name}
-                      {p.yellowCard ? ' 🟨' : ''}
+                    <span className="inline-flex items-center gap-1.5">
+                      <b className="font-mono text-emerald-400">{p.slotPos}</b>
+                      <span>{p.name}</span>
+                      {p.yellowCard && (
+                        <span className="inline-block w-2 h-2.5 rounded-[1px] bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.45)]" title="イエローカード" />
+                      )}
                     </span>
                     <span className={`font-mono ${p.staminaNow < 45 ? 'text-rose-400 font-bold' : 'text-slate-400'}`}>
                       体力{Math.round(p.staminaNow)}%
@@ -501,9 +509,12 @@ export const MatchView: React.FC = () => {
                       subInIdx === i ? 'bg-sky-500/20 border-sky-400' : 'bg-slate-950 border-slate-800'
                     }`}
                   >
-                    <span>
-                      <b className="font-mono text-sky-400">{p.mainPosition}</b> {p.name}
-                      {p.skills.includes('スーパーサブ') ? ' ⚡' : ''}
+                    <span className="inline-flex items-center gap-1.5">
+                      <b className="font-mono text-sky-400">{p.mainPosition}</b>
+                      <span>{p.name}</span>
+                      {p.skills.includes('スーパーサブ') && (
+                        <span className="px-1 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9px] font-bold">SUB</span>
+                      )}
                     </span>
                     <span className="font-mono text-slate-300">総合 {Math.round(p.ovr)}</span>
                   </button>
@@ -546,10 +557,16 @@ export const MatchView: React.FC = () => {
             </div>
           ))}
           {((M.hYellows ?? 0) > 0 || (M.aYellows ?? 0) > 0) && (
-            <div className="flex justify-between text-[11px] pt-1 border-t border-slate-800 text-slate-300">
-              <span>🟨 {M.hYellows ?? 0}</span>
+            <div className="flex justify-between items-center text-[11px] pt-1 border-t border-slate-800 text-slate-300">
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-2 h-2.5 rounded-[1px] bg-amber-400" />
+                {M.hYellows ?? 0}
+              </span>
               <span className="font-sans text-slate-400">警告</span>
-              <span>{M.aYellows ?? 0} 🟨</span>
+              <span className="inline-flex items-center gap-1">
+                {M.aYellows ?? 0}
+                <span className="inline-block w-2 h-2.5 rounded-[1px] bg-amber-400" />
+              </span>
             </div>
           )}
         </div>
@@ -621,12 +638,12 @@ export const MatchView: React.FC = () => {
             <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1 font-mono">
               {userXI.map((p) => (
                 <div key={p.playerId} className="flex items-center justify-between p-2 rounded-lg bg-slate-950/70 border border-slate-800">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-400 font-bold">{p.slotPos}</span>
                     <span className="font-sans text-slate-100 truncate">{p.name}</span>
-                    {p.goals > 0 && <span className="text-emerald-400 font-bold">⚽{p.goals}</span>}
-                    {p.assists > 0 && <span className="text-sky-400 font-bold">🅰{p.assists}</span>}
-                    {p.yellowCard && <span>🟨</span>}
+                    {p.goals > 0 && <span className="px-1 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">G{p.goals}</span>}
+                    {p.assists > 0 && <span className="px-1 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300 text-[10px] font-bold">A{p.assists}</span>}
+                    {p.yellowCard && <span className="inline-block w-2 h-2.5 rounded-[1px] bg-amber-400" title="イエローカード" />}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={p.staminaNow < 45 ? 'text-rose-400' : 'text-slate-400'}>

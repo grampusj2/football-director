@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { RefreshCw, ShieldCheck, ArrowLeftRight, Sparkles } from 'lucide-react';
+import { RefreshCw, ShieldCheck, ArrowLeftRight, Sparkles, Info } from 'lucide-react';
 import { FORMATION_COORDS, FORMATIONS } from '../engine/constants';
 import { getAptitudeMultiplier } from '../engine/generator';
 import {
@@ -139,8 +139,8 @@ export const SquadTacticsView: React.FC = () => {
             >
               <option value="possession">ポゼッション</option>
               <option value="balanced">バランス</option>
-              <option value="short_counter">ショートC</option>
-              <option value="long_counter">ロングC</option>
+              <option value="short_counter">ショートカウンター</option>
+              <option value="long_counter">ロングカウンター</option>
             </select>
           </label>
           <label className="flex flex-col gap-1">
@@ -186,8 +186,8 @@ export const SquadTacticsView: React.FC = () => {
               onChange={(e) => updateTactics({ build: e.target.value as BuildupStyle })}
               className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100"
             >
-              <option value="short">ショート繋ぎ</option>
-              <option value="direct">ダイレクト</option>
+              <option value="short">ショートパス繋ぎ</option>
+              <option value="direct">ロングボール主体</option>
             </select>
           </label>
         </div>
@@ -223,9 +223,10 @@ export const SquadTacticsView: React.FC = () => {
                 applyTacticsPreset(rec.preset, true);
                 setSwapPickId(null);
               }}
-              className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
             >
-              ✨ おすすめを一括適用
+              <Sparkles className="w-3.5 h-3.5" />
+              おすすめを一括適用
             </button>
           </div>
         </div>
@@ -241,7 +242,7 @@ export const SquadTacticsView: React.FC = () => {
                   : 'bg-slate-950 border-slate-800 text-slate-300'
               }`}
             >
-              {i === 0 ? '★最有力 ' : `${i + 1}位 `}{f.formation}
+              {i === 0 ? '最有力 ' : `${i + 1}位 `}{f.formation}
             </span>
           ))}
         </div>
@@ -283,7 +284,10 @@ export const SquadTacticsView: React.FC = () => {
         </div>
       ) : (
         <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex flex-wrap justify-between gap-1">
-          <span>💡 コート上の選手をタップ（またはドラッグ）して、他選手やベンチと直感的に入れ替えできます</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Info className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            コート上の選手をタップ（またはドラッグ）して、他選手やベンチと直感的に入れ替えできます
+          </span>
           <span>能力詳細はチップ右下の「i」をタップ</span>
         </div>
       )}
@@ -382,9 +386,11 @@ export const SquadTacticsView: React.FC = () => {
                       i
                     </button>
                   </div>
-                  <div className="mt-1 px-1.5 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold leading-tight text-center max-w-full truncate shadow">
-                    {p.injuryWeeks > 0 ? '🩹' : ''}
-                    {shortName(p.name)}
+                  <div className="mt-1 px-1.5 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold leading-tight text-center max-w-full truncate shadow inline-flex items-center gap-0.5">
+                    {p.injuryWeeks > 0 && (
+                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" title="負傷中" />
+                    )}
+                    <span className="truncate">{shortName(p.name)}</span>
                   </div>
                   <div className="w-11 h-1 rounded-full bg-black/50 overflow-hidden mt-0.5">
                     <div className="h-full" style={{ width: `${Math.max(8, 100 - p.fatigue)}%`, background: ringCol }} />
@@ -431,9 +437,11 @@ export const SquadTacticsView: React.FC = () => {
                     <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono font-bold text-[10px] shrink-0">
                       {p.mainPosition}
                     </span>
-                    <span className="font-bold text-slate-100 truncate">
-                      {p.name}
-                      {p.skills.includes('スーパーサブ') ? ' ⚡' : ''}
+                    <span className="inline-flex items-center gap-1 font-bold text-slate-100 truncate">
+                      <span className="truncate">{p.name}</span>
+                      {p.skills.includes('スーパーサブ') && (
+                        <span className="px-1 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9px] font-bold shrink-0">SUB</span>
+                      )}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 font-mono shrink-0">

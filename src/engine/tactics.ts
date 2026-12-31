@@ -23,8 +23,8 @@ const ALL_FORMATIONS: FormationName[] = ['4-3-3', '4-2-3-1', '4-4-2', '3-5-2', '
 export const ATTACK_LABELS: Record<Tactics['attack'], string> = {
   possession: 'ポゼッション',
   balanced: 'バランス',
-  short_counter: 'ショートC',
-  long_counter: 'ロングC',
+  short_counter: 'ショートカウンター',
+  long_counter: 'ロングカウンター',
 };
 
 export const ROUTE_LABELS: Record<Tactics['route'], string> = {
@@ -46,8 +46,8 @@ export const PRESS_LABELS: Record<Tactics['press'], string> = {
 };
 
 export const BUILD_LABELS: Record<Tactics['build'], string> = {
-  short: 'ショート繋ぎ',
-  direct: 'ダイレクト',
+  short: 'ショートパス繋ぎ',
+  direct: 'ロングボール主体',
 };
 
 function avgOf(players: Player[], fn: (p: Player) => number, fallback = 65): number {
@@ -160,7 +160,7 @@ export function recommendFormationAndTactics(squad: Player[]): TacticsRecommenda
       ? 'DFラインの背後ケアを重視し、コンパクトなブロックで堅く守れる'
       : '攻守のバランスを保ちつつ、無理なくラインコントロールできる';
   const buildReason =
-    build === 'short' ? '後方から丁寧に繋ぐ展開向き' : '前線へ素早く送り込むダイレクト展開向き';
+    build === 'short' ? '後方からショートパスで丁寧に繋ぐ展開向き' : '中盤を省略して前線へロングボールを送る展開向き';
 
   const reasons: string[] = [
     `陣形 ${best.formation}：現メンバーの本職適性が最も高く、戦力を無理なく引き出せる布陣${best.poorCount > 0 ? '（一部は柔軟に配置）' : ''}`,

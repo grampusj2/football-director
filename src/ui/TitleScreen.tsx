@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Dices, Play, Sparkles, Upload } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Dices, Play, Sparkles, Star, Upload } from 'lucide-react';
 import {
   CLUB_LOGO_ICONS,
   CLUB_LOGO_PATTERNS,
@@ -104,7 +104,6 @@ export const TitleScreen: React.FC = () => {
       : Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 60) * 100)));
   const starCount =
     sel.baseOvr >= 82 ? 5 : sel.baseOvr >= 78.5 ? 4.5 : sel.baseOvr >= 75 ? 4 : sel.baseOvr >= 71.5 ? 3.5 : sel.baseOvr >= 68.5 ? 3 : 2.5;
-  const starsText = '★'.repeat(Math.floor(starCount)) + (starCount % 1 ? '☆' : '');
 
   const cycleCustomColor = () => {
     const idx = CLUB_PALETTES.findIndex(([c]) => c === customClub.color);
@@ -391,7 +390,24 @@ export const TitleScreen: React.FC = () => {
                       <span className="text-base font-black font-mono text-emerald-400">
                         {sel.baseOvr.toFixed(1)}
                       </span>
-                      <span className="text-[10px] text-amber-400 font-bold">{starsText}</span>
+                      <span className="inline-flex items-center gap-0.5 text-amber-400" aria-label={`評価 ${starCount}`}>
+                        {[1, 2, 3, 4, 5].map((idx) => {
+                          const full = starCount >= idx;
+                          const half = !full && starCount >= idx - 0.5;
+                          if (full) return <Star key={idx} className="w-3 h-3 fill-amber-400 text-amber-400" />;
+                          if (half) {
+                            return (
+                              <span key={idx} className="relative inline-flex w-3 h-3">
+                                <Star className="w-3 h-3 text-slate-600" />
+                                <span className="absolute inset-0 overflow-hidden w-1/2">
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                </span>
+                              </span>
+                            );
+                          }
+                          return <Star key={idx} className="w-3 h-3 text-slate-600" />;
+                        })}
+                      </span>
                     </div>
                     <div className="h-1 rounded-full bg-slate-800 overflow-hidden">
                       <div className="h-full rounded-full bg-emerald-400" style={{ width: `${ovrPct}%` }} />
@@ -468,11 +484,16 @@ export const TitleScreen: React.FC = () => {
           {/* 下部：就任ボタン */}
           <button
             onClick={handleStart}
-            className="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow-lg"
+            className="w-full inline-flex items-center justify-center gap-1.5 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow-lg"
           >
-            {isCustom
-              ? `✨「${sel.name.trim() || 'オリジナルFC'}」を創設して監督就任する →`
-              : `このクラブで監督に就任する（${sel.name}） →`}
+            {isCustom ? (
+              <>
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>「{sel.name.trim() || 'オリジナルFC'}」を創設して監督就任する →</span>
+              </>
+            ) : (
+              <span>このクラブで監督に就任する（{sel.name}） →</span>
+            )}
           </button>
         </div>
       </div>

@@ -460,12 +460,18 @@ export const PitchCanvas: React.FC<Props> = ({
           if (modeBadgeRef.current) {
             if (inClip && clip) {
               modeBadgeRef.current.classList.remove('hidden');
-              modeBadgeRef.current.textContent = `🔴 HIGHLIGHT · ${clip.tag} (${clip.minuteText})`;
+              modeBadgeRef.current.innerHTML = '';
+              const dot = document.createElement('span');
+              dot.className = 'inline-block w-2 h-2 rounded-full bg-white animate-pulse shrink-0';
+              const txt = document.createElement('span');
+              txt.textContent = `HIGHLIGHT · ${clip.tag} (${clip.minuteText})`;
+              modeBadgeRef.current.appendChild(dot);
+              modeBadgeRef.current.appendChild(txt);
               modeBadgeRef.current.className =
-                'absolute top-2 left-2 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide shadow pointer-events-none';
+                'absolute top-2 left-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide shadow pointer-events-none';
             } else if (!M.finished && M.minute > 0 && watchModeRef.current === 'highlight') {
               modeBadgeRef.current.classList.remove('hidden');
-              modeBadgeRef.current.textContent = '⏩ 試合進行中（見どころで自動再生）';
+              modeBadgeRef.current.textContent = '試合進行中（見どころで自動再生）';
               modeBadgeRef.current.className =
                 'absolute top-2 left-2 px-2.5 py-1 rounded-full bg-slate-950/80 border border-slate-700 text-slate-200 text-[10px] font-semibold pointer-events-none';
             } else {
