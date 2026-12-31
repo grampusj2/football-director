@@ -394,10 +394,22 @@ export function generateYouthBatch(clubId: string, youthLv: number): Player[] {
       region: 'ENG',
       forcePA: pa,
       forceHomegrown: true,
+      isAcademy: true,
     });
     if (Math.random() < geniusChance && p.potentialAbility >= 78) {
       p.growthType = 'genius';
       p.potentialAbility = clamp(p.potentialAbility + 4, 82, 94);
+      p.seasonStartPa = p.potentialAbility;
+      p.skills = rollGeneratedSkills({
+        mainPosition: p.mainPosition,
+        age: p.age,
+        ovr: p.ovr,
+        potentialAbility: p.potentialAbility,
+        growthType: p.growthType,
+        region: p.region,
+        attributes: p.attributes,
+        isAcademy: true,
+      });
     }
     list.push(p);
   }

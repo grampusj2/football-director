@@ -39,9 +39,11 @@ interface StoreState {
   activeTab: NavTab;
   selectedPlayerId: string | null;
   hasSavedGame: boolean;
+  activeMatch: LiveMatchState | null;
 
   setActiveTab: (tab: NavTab) => void;
   setSelectedPlayerId: (id: string | null) => void;
+  setActiveMatch: (match: LiveMatchState | null) => void;
 
   startNewCareer: (clubId: string, customClub?: import('../engine/constants').ClubMaster) => void;
   loadSavedCareer: () => boolean;
@@ -205,19 +207,60 @@ function migrateGameState(raw: GameState): GameState {
   };
 }
 
+function syncTacticsAfterDeparture(
+  club: GameState['clubs'][string],
+  departedId: string,
+  nextPlayers: GameState['players']
+): { lineupIds: string[]; benchIds: string[] } {
+  const wasInLineup = club.tactics.lineupIds.includes(departedId);
+  const wasInBench = club.tactics.benchIds.includes(departedId);
+  if (!wasInLineup && !wasInBench) {
+    return { lineupIds: club.tactics.lineupIds, benchIds: club.tactics.benchIds };
+  }
+  const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id && !x.isLoanedOut);
+  const auto = autoPickLineup(squad, club.tactics.formation);
+  let lineupIds = club.tactics.lineupIds.filter((id) => id !== departedId && nextPlayers[id] && !nextPlayers[id].isLoanedOut);
+  let benchIds = club.tactics.benchIds.filter((id) => id !== departedId && nextPlayers[id] && !nextPlayers[id].isLoanedOut && !lineupIds.includes(id));
+
+  if (lineupIds.length < 11) {
+    // 欠けた枠のみ自動選出から補完（既存配置を最大限維持）
+    const existingSet = new Set(lineupIds);
+    const fillPool = [...benchIds, ...auto.lineupIds, ...auto.benchIds].filter((id) => !existingSet.has(id));
+    for (const id of fillPool) {
+      if (lineupIds.length >= 11) break;
+      lineupIds.push(id);
+      existingSet.add(id);
+    }
+    benchIds = benchIds.filter((id) => !existingSet.has(id));
+  }
+  if (benchIds.length < 7) {
+    const usedSet = new Set([...lineupIds, ...benchIds]);
+    for (const id of [...auto.benchIds, ...auto.lineupIds]) {
+      if (benchIds.length >= 7) break;
+      if (!usedSet.has(id)) {
+        benchIds.push(id);
+        usedSet.add(id);
+      }
+    }
+  }
+  return { lineupIds, benchIds };
+}
+
 export const useGameStore = create<StoreState>((set, get) => ({
   game: null,
   activeTab: 'home',
   selectedPlayerId: null,
   hasSavedGame: checkHasSave(),
+  activeMatch: null,
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSelectedPlayerId: (id) => set({ selectedPlayerId: id }),
+  setActiveMatch: (match) => set({ activeMatch: match }),
 
   startNewCareer: (clubId, customClub) => {
     const g = createNewGame(clubId, customClub);
     persistGame(g);
-    set({ game: g, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+    set({ game: g, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
   },
 
   loadSavedCareer: () => {
@@ -225,10 +268,12 @@ export const useGameStore = create<StoreState>((set, get) => ({
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw) as GameState;
-      if (!parsed || !parsed.clubs || !parsed.players) return false;
+      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId || !parsed.clubs[parsed.playerClubId]) {
+        return false;
+      }
       const migrated = migrateGameState(parsed);
       persistGame(migrated);
-      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
       return true;
     } catch {
       return false;
@@ -238,12 +283,12 @@ export const useGameStore = create<StoreState>((set, get) => ({
   importSaveJson: (jsonText) => {
     try {
       const parsed = JSON.parse(jsonText) as GameState;
-      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId) {
+      if (!parsed || !parsed.clubs || !parsed.players || !parsed.playerClubId || !parsed.clubs[parsed.playerClubId]) {
         return { ok: false, error: '有効なセーブデータJSONではありません。' };
       }
       const migrated = migrateGameState(parsed);
       persistGame(migrated);
-      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true });
+      set({ game: migrated, activeTab: 'home', selectedPlayerId: null, hasSavedGame: true, activeMatch: null });
       return { ok: true };
     } catch {
       return { ok: false, error: 'JSONの解析に失敗しました。' };
@@ -256,7 +301,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
   },
 
   returnToTitle: () =>
-    set({ game: null, activeTab: 'home', selectedPlayerId: null, hasSavedGame: checkHasSave() }),
+    set({ game: null, activeTab: 'home', selectedPlayerId: null, hasSavedGame: checkHasSave(), activeMatch: null }),
 
   updateTactics: (partial) => {
     const g = get().game;
@@ -411,6 +456,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!mentor || !mentee) return;
     if (mentor.clubId !== club.id || mentee.clubId !== club.id) return;
     if (mentor.isLoanedOut || mentee.isLoanedOut) return;
+    if (mentor.age < 28 || mentee.age > 22) return;
     if (validPairs.some((mp) => mp.mentorId === mentorId || mp.menteeId === menteeId)) return;
     const nextGame = {
       ...g,
@@ -709,8 +755,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const updated = { ...p, isLoanedOut: true, loanClubName: '提携下部クラブ', loanApps: 0, loanGoals: 0, loanRatingSum: 0 };
     const nextPlayers = { ...g.players, [p.id]: updated };
     const club = g.clubs[g.playerClubId];
-    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
-    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+    const { lineupIds, benchIds } = syncTacticsAfterDeparture(club, p.id, nextPlayers);
 
     const nextClub = {
       ...club,
@@ -754,7 +799,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     }
 
     const p = g.players[offer.playerId];
-    if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '対象の選手が見つかりません。' };
+    if (!p || p.clubId !== g.playerClubId || p.isLoanedOut) return { ok: false, error: '対象の選手が見つかりません。' };
     const club = g.clubs[g.playerClubId];
     const activeSquad = Object.values(g.players).filter((x) => x.clubId === club.id && !x.isLoanedOut);
     if (activeSquad.length <= 16) {
@@ -771,8 +816,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
       number: assignUniqueSquadNumber(buyerPlayers, p.number),
     };
     const nextPlayers = { ...g.players, [p.id]: soldPlayer };
-    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
-    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+    const { lineupIds, benchIds } = syncTacticsAfterDeparture(club, p.id, nextPlayers);
 
     const nextClub = {
       ...club,
@@ -807,6 +851,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!g) return { ok: false, error: 'ゲーム未開始' };
     const p = g.players[playerId];
     if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '選手が見つかりません。' };
+    if (p.isLoanedOut) return { ok: false, error: 'レンタル修行中の選手は売却できません。' };
     const activeSquad = Object.values(g.players).filter((x) => x.clubId === g.playerClubId && !x.isLoanedOut);
     if (activeSquad.length <= 16) return { ok: false, error: '登録人数が16名以下になるため売却できません。' };
     if (p.mainPosition === 'GK' && activeSquad.filter((x) => x.mainPosition === 'GK').length <= 1) {
@@ -817,8 +862,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const nextPlayers = { ...g.players };
     delete nextPlayers[p.id];
     const club = g.clubs[g.playerClubId];
-    const squad = Object.values(nextPlayers).filter((x) => x.clubId === club.id);
-    const { lineupIds, benchIds } = autoPickLineup(squad, club.tactics.formation);
+    const { lineupIds, benchIds } = syncTacticsAfterDeparture(club, p.id, nextPlayers);
 
     const nextClub = {
       ...club,
@@ -901,7 +945,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!g || g.round > 22) return;
     const nextGame = autoSimulateRounds(g, rounds);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home' });
+    set({ game: nextGame, activeTab: 'home', activeMatch: null });
   },
 
   clearAutoDigest: () => {
@@ -915,7 +959,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!g) return;
     const nextGame = commitRoundResults(g, completedMatch);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home' });
+    set({ game: nextGame, activeTab: 'home', activeMatch: null });
   },
 
   proceedToNextSeason: (promotedYouthIds) => {
@@ -923,6 +967,6 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!g) return;
     const nextGame = startNextSeason(g, promotedYouthIds);
     persistGame(nextGame);
-    set({ game: nextGame, activeTab: 'home' });
+    set({ game: nextGame, activeTab: 'home', activeMatch: null });
   },
 }));

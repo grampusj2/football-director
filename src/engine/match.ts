@@ -361,6 +361,7 @@ export function createLiveMatch(
     hYellows: 0,
     aYellows: 0,
     momentum: 0,
+    homeStadiumLv: home.facilities?.stadiumLv ?? 2,
     possSide: 'home',
     carrierIdx: 9,
     carrierName: hSq.xi[9]?.name || '',
@@ -626,10 +627,12 @@ export function stepMatchMinute(
     trySmartAutoSub(M, userSide, nowMs, M.minute >= 79 ? 64 : 56);
   }
 
-  // モメンタム（わずかに直近の流れを反映＋自然減衰）
+  // モメンタム（わずかに直近の流れを反映＋自然減衰）＋スタジアムLv連動ホーム補正
   const prevMom = M.momentum ?? 0;
   const momBias = prevMom * 0.012;
-  const hPossProb = sigmoid(MATCH_PARAMS.midSlope * (hR.mid + MATCH_PARAMS.homeBoost + momBias - aR.mid));
+  const stadiumBonus = ((M.homeStadiumLv ?? 2) - 2) * 0.18;
+  const effHomeBoost = MATCH_PARAMS.homeBoost + stadiumBonus;
+  const hPossProb = sigmoid(MATCH_PARAMS.midSlope * (hR.mid + effHomeBoost + momBias - aR.mid));
   const isHome = Math.random() < hPossProb;
   const atkSide: 'home' | 'away' = isHome ? 'home' : 'away';
   const defSide: 'home' | 'away' = isHome ? 'away' : 'home';
@@ -649,7 +652,7 @@ export function stepMatchMinute(
   const atkName = isHome ? M.homeName : M.awayName;
   const defName = isHome ? M.awayName : M.homeName;
   const atkColor = isHome ? M.homeColor : M.awayColor;
-  const homeAdv = isHome ? MATCH_PARAMS.homeBoost : -MATCH_PARAMS.homeBoost;
+  const homeAdv = isHome ? effHomeBoost : -effHomeBoost;
 
   // アディショナルタイム込みでも90分換算の得点期待値を維持
   const paceScale = 90 / endMinute;

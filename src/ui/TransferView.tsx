@@ -73,6 +73,7 @@ export const TransferView: React.FC = () => {
 
   const [regionFilter, setRegionFilter] = useState<'ALL' | Region>('ALL');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
 
   if (!game) return null;
   const club = game.clubs[game.playerClubId];
@@ -475,16 +476,34 @@ export const TransferView: React.FC = () => {
                             レンタル修行
                           </button>
                         )}
-                        <button
-                          onClick={() => {
-                            const res = sellOwnPlayerQuick(p.id);
-                            if (res.ok) flash('ok', `${p.name} を ${formatMoney(quickFee)} で売却しました`);
-                            else flash('err', res.error || '売却不可');
-                          }}
-                          className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-500/25 border border-slate-700 text-slate-300 hover:text-rose-300 cursor-pointer"
-                        >
-                          売却
-                        </button>
+                        {confirmSellId === p.id ? (
+                          <div className="inline-flex gap-1">
+                            <button
+                              onClick={() => {
+                                const res = sellOwnPlayerQuick(p.id);
+                                setConfirmSellId(null);
+                                if (res.ok) flash('ok', `${p.name} を ${formatMoney(quickFee)} で売却しました`);
+                                else flash('err', res.error || '売却不可');
+                              }}
+                              className="px-2 py-1 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold cursor-pointer"
+                            >
+                              売却確定
+                            </button>
+                            <button
+                              onClick={() => setConfirmSellId(null)}
+                              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmSellId(p.id)}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-500/25 border border-slate-700 text-slate-300 hover:text-rose-300 cursor-pointer"
+                          >
+                            売却
+                          </button>
+                        )}
                       </div>
                     )}
                   </td>

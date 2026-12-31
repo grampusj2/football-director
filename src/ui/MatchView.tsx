@@ -12,8 +12,8 @@ import { useGameStore } from '../store/gameStore';
 import { PitchCanvas } from './PitchCanvas';
 
 export const MatchView: React.FC = () => {
-  const { game, finishRoundWithMatch, setActiveTab } = useGameStore();
-  const matchRef = useRef<LiveMatchState | null>(null);
+  const { game, activeMatch, setActiveMatch, finishRoundWithMatch, setActiveTab } = useGameStore();
+  const matchRef = useRef<LiveMatchState | null>(activeMatch);
   const timerRef = useRef<number | null>(null);
   const captionRef = useRef<HTMLSpanElement | null>(null);
   const pausedAtMsRef = useRef<number | null>(null);
@@ -55,11 +55,21 @@ export const MatchView: React.FC = () => {
     setRevealedClipId(clipId);
   }, []);
 
-  // 初回マウントまたは節が変わったときに試合状態を初期化
+  // 初回マウントまたは節が変わったときに試合状態を初期化（進行中の同節試合はストアから復元）
   useEffect(() => {
     if (!game || !fixture) return;
-    if (!matchRef.current || matchRef.current.fixtureId !== fixture.id) {
-      matchRef.current = createLiveMatch(fixture, game.clubs, game.players);
+    const stored = useGameStore.getState().activeMatch;
+    if (stored && stored.fixtureId === fixture.id) {
+      matchRef.current = stored;
+      // タブ復帰時に古いハイライト時刻がズレないようクリップをクリアして再開待機
+      if (matchRef.current.activeHighlight) {
+        matchRef.current.activeHighlight = null;
+      }
+      setTick((t) => t + 1);
+    } else if (!matchRef.current || matchRef.current.fixtureId !== fixture.id) {
+      const fresh = createLiveMatch(fixture, game.clubs, game.players);
+      matchRef.current = fresh;
+      setActiveMatch(fresh);
       pausedAtMsRef.current = null;
       committedFixtureRef.current = null;
       setRunning(false);
@@ -71,8 +81,11 @@ export const MatchView: React.FC = () => {
     }
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
+      if (matchRef.current && committedFixtureRef.current !== matchRef.current.fixtureId) {
+        setActiveMatch(matchRef.current);
+      }
     };
-  }, [game, fixture]);
+  }, [game, fixture, setActiveMatch]);
 
   // ノンストップ再生ループ（速度・モード・自動交代切替で再生中ハイライトを打ち切らない）
   useEffect(() => {
@@ -190,7 +203,10 @@ export const MatchView: React.FC = () => {
     hidePendingOutcome && activeClip?.outcome === 'goal' && activeClip.side === 'away'
       ? Math.max(0, M.aGoals - 1)
       : M.aGoals;
-  const visibleLogs = hidePendingOutcome && M.logs.length > 0 ? M.logs.slice(1) : M.logs;
+  const visibleLogs =
+    hidePendingOutcome && activeClip
+      ? M.logs.filter((l, idx) => !(idx <= 1 && l.minute === activeClip.minute && l.type === activeClip.outcome))
+      : M.logs;
 
   const handleSkip = () => {
     setRunning(false);

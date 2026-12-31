@@ -9,6 +9,7 @@ import {
   SCOUT_STYLE_LABELS,
   formatMoney,
 } from '../engine/constants';
+import { calcOVR } from '../engine/generator';
 import { isPlusSkill, normalizeSkills } from '../engine/skills';
 import { getFacilityUpgradeCost, getPaRank } from '../engine/transfer';
 import type {
@@ -347,20 +348,13 @@ export const AcademyView: React.FC = () => {
             <tbody className="divide-y divide-slate-800/70">
               {game.academyPlayers.map((p) => {
                 const startOvr =
-                  Object.keys(p.seasonStartAttributes).length > 0
-                    ? Math.round(
-                        (p.seasonStartAttributes.shortPass +
-                          p.seasonStartAttributes.speed +
-                          p.seasonStartAttributes.composure) /
-                          3
-                      )
-                    : Math.round(p.ovr);
+                  p.seasonStartAttributes && Object.keys(p.seasonStartAttributes).length > 0
+                    ? calcOVR(p.seasonStartAttributes, p.mainPosition)
+                    : p.ovr;
+                const ovrDiff = Math.round((p.ovr - startOvr) * 10) / 10;
                 const reveal = p.scoutReveal || 1;
                 const paRank = getPaRank(p.potentialAbility);
                 const u18Avg = p.u18Apps ? (p.u18RatingSum! / p.u18Apps).toFixed(2) : '-';
-                const diffSpeed = Math.round(p.attributes.speed - p.seasonStartAttributes.speed);
-                const diffPass = Math.round(p.attributes.shortPass - p.seasonStartAttributes.shortPass);
-                const maxDiff = Math.max(0, diffSpeed, diffPass);
                 const sks = reveal >= 2 ? normalizeSkills(p.skills) : [];
 
                 return (
@@ -390,8 +384,11 @@ export const AcademyView: React.FC = () => {
                     </td>
                     <td className="py-2 px-1.5 font-mono">
                       <span className="text-sm font-black text-white">{Math.round(p.ovr)}</span>
-                      {maxDiff > 0 && <span className="ml-1 text-emerald-400 font-bold">↑</span>}
-                      <span className="sr-only">{startOvr}</span>
+                      {ovrDiff >= 0.5 && (
+                        <span className="ml-1 text-emerald-400 font-bold text-[11px]">
+                          +{ovrDiff >= 1 ? Math.round(ovrDiff) : ovrDiff.toFixed(1)}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 px-1.5 font-mono">
                       {reveal >= 3 ? (

@@ -1367,7 +1367,7 @@ function createLiveMatch(fx, clubs, players){
     hXI:hS.xi, hBench:hS.bench, hSubOut:[], hSubsLeft:5, aXI:aS.xi, aBench:aS.bench, aSubOut:[], aSubsLeft:5,
     hGoals:0, aGoals:0, hShots:0, aShots:0, hOn:0, aOn:0, hXg:0, aXg:0, hPoss:0, aPoss:0,
     hCorners:0, aCorners:0, hTackles:0, aTackles:0, hYellows:0, aYellows:0,
-    momentum:0, possSide:'home', carrierIdx:9, carrierName:hS.xi[9]?.name||'', phase:'kickoff',
+    momentum:0, homeStadiumLv:h.facilities?.stadiumLv??2, possSide:'home', carrierIdx:9, carrierName:hS.xi[9]?.name||'', phase:'kickoff',
     headline:`まもなくキックオフ！ ${h.name} vs ${a.name}`,
     logs:[], ball:{x:50,y:50,tx:50,ty:50,trail:[]}, playSeq:[], tickStartMs:0, tickDurationMs:380,
     hCoords:FORM_COORDS[h.tactics.formation].map(([x,y])=>({x,y,tx:x,ty:y})),
@@ -1479,7 +1479,8 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
   }
 
   const prevMom = M.momentum||0;
-  const isHome = Math.random() < sigmoid(MATCH_PARAMS.midSlope*(hR.mid+MATCH_PARAMS.homeBoost+prevMom*0.012-aR.mid));
+  const effHomeBoost = MATCH_PARAMS.homeBoost + ((M.homeStadiumLv??2)-2)*0.18;
+  const isHome = Math.random() < sigmoid(MATCH_PARAMS.midSlope*(hR.mid+effHomeBoost+prevMom*0.012-aR.mid));
   const atkSide = isHome?'home':'away', defSide = isHome?'away':'home';
   M.possSide = atkSide;
   if(isHome) M.hPoss++; else M.aPoss++;
@@ -1490,7 +1491,7 @@ function stepMatch(M, userSide, nowMs=0, opts={}){
   const atkR=isHome?hR:aR, defR=isHome?aR:hR, tac=isHome?M.hTac:M.aTac;
   const atkName=isHome?M.homeName:M.awayName, defName=isHome?M.awayName:M.homeName;
   const atkColor=isHome?M.homeColor:M.awayColor;
-  const hAdv = isHome?MATCH_PARAMS.homeBoost:-MATCH_PARAMS.homeBoost;
+  const hAdv = isHome?effHomeBoost:-effHomeBoost;
   const dir = isHome?1:-1, goalX = isHome?99.5:0.5, boxX = isHome?88:12;
 
   const shooterIdx = findSlotIdxWeighted(atkXI,['CF','WG','OMF','SM'],['高精度','パワーシュート','精密ヘディング','セッター','ゲームチェンジャー','迅速','トラッパー','テクニカル']);
@@ -1867,7 +1868,12 @@ function commitRound(G, userMatch){
       const rat = clamp(Math.round((6.8+(p.ovr-64)*0.05+randGauss(0,0.5))*10)/10,5.5,9.2);
       p.loanApps++; p.loanRatingSum+=rat;
       if(['CF','WG','OMF'].includes(p.mainPosition)&&Math.random()<0.32) p.loanGoals++;
-      developWeekly(p,club,85,rat,next.season,next.round,true,news);
+      const prevChem = p.chemistry;
+      const loanClub = { ...club, weeklyTraining: 'balanced' };
+      p.fatigue = Math.min(p.fatigue, 42);
+      developWeekly(p,loanClub,85,rat,next.season,next.round,true,news);
+      p.fatigue = Math.min(p.fatigue, 48);
+      p.chemistry = prevChem;
     } else {
       const pi = playedMap.get(p.id);
       developWeekly(p,club,pi?pi.mins:0,pi?.rating,next.season,next.round,club.id===next.playerClubId,news);
@@ -2006,20 +2012,24 @@ function proceedNextSeason(G){
   const next = deepClone(G), news=[], s=G.season, myId=G.playerClubId;
   const d1=computeStandings('D1',next.clubs,next.fixtures,s), d2=computeStandings('D2',next.clubs,next.fixtures,s);
   const myClub=next.clubs[myId], myT=myClub.division==='D1'?d1:d2, myRank=myT.findIndex(r=>r.clubId===myId)+1;
-  const topSc=Object.values(next.players).sort((a,b)=>b.seasonGoals-a.seasonGoals)[0];
+  const d1Set=new Set(d1.map(r=>r.clubId));
+  const d1Ps=Object.values(next.players).filter(p=>d1Set.has(p.clubId));
+  const topSc=(d1Ps.length?d1Ps:Object.values(next.players)).sort((a,b)=>b.seasonGoals-a.seasonGoals||b.seasonAssists-a.seasonAssists)[0];
   next.archives.unshift({season:s,d1Champ:d1[0].clubName,d2Champ:d2[0].clubName,myDiv:myClub.division,myRank,topScorer:topSc?`${topSc.name}(${topSc.seasonGoals}G)`:'-'});
 
   const prize = myClub.division==='D1'?Math.round((85+(13-myRank)*4.5)*10)/10:Math.round((16+(13-myRank)*1.4)*10)/10;
   const wages = Object.values(next.players).filter(p=>p.clubId===myId&&!p.isLoanedOut).reduce((sum,p)=>sum+p.wageAnnualEurM,0);
   const net = Math.round((prize - wages*0.55 - (myClub.facilities.trainingLv+myClub.facilities.youthLv+myClub.facilities.scoutLv+myClub.facilities.stadiumLv)*1.2)*10)/10;
   myClub.budgetEurM = Math.max(8, Math.round((myClub.budgetEurM+net)*10)/10);
-  news.push({id:uid('n'),season:s+1,round:1,title:`年次決算：放映権・賞金 ${fmtMoney(prize)}（純増減 ${fmtMoney(net,true)}）`,detail:`次シーズン強化予算：${fmtMoney(myClub.budgetEurM)}`});
 
   const rel=[d1[10].clubId,d1[11].clubId], pro=[d2[0].clubId,d2[1].clubId];
-  if(Math.random()<0.45){ rel.push(d1[9].clubId); pro.push(d2[2].clubId); }
+  const poDef=next.clubs[d1[9].clubId], poChal=next.clubs[d2[2].clubId];
+  const poChalWon = Math.random()<0.45;
+  if(poChalWon){ rel.push(poDef.id); pro.push(poChal.id); }
   for(const id of rel){
     next.clubs[id].division='D2';
-    next.clubs[id].budgetEurM=Math.max(25,Math.round(next.clubs[id].budgetEurM*0.55));
+    const curB=next.clubs[id].budgetEurM;
+    next.clubs[id].budgetEurM=Math.round(Math.min(curB,Math.max(8,Math.round(curB*0.55*10)/10))*10)/10;
     next.clubs[id].baseOvr=clamp(Math.round((next.clubs[id].baseOvr-0.8)*10)/10,65,85);
   }
   for(const id of pro){
@@ -2027,7 +2037,14 @@ function proceedNextSeason(G){
     next.clubs[id].budgetEurM=Math.round((next.clubs[id].budgetEurM+65)*10)/10;
     next.clubs[id].baseOvr=clamp(Math.round((next.clubs[id].baseOvr+0.8)*10)/10,65,85);
   }
+  news.push({id:uid('n'),season:s+1,round:1,title:`年次決算：放映権・賞金 ${fmtMoney(prize)}（純増減 ${fmtMoney(net,true)}）`,detail:`昇降格精算後の次シーズン強化予算：${fmtMoney(myClub.budgetEurM)}`});
+  if(myId===poChal.id || myId===poDef.id){
+    const isC = myId===poChal.id;
+    const won = isC ? poChalWon : !poChalWon;
+    news.push({id:uid('n'),season:s+1,round:1,title:won?(isC?`昇格プレーオフ制覇！${poDef.name}を下し1部昇格！`:`入替戦勝利！${poChal.name}を退け1部残留！`):(isC?`昇格プレーオフ惜敗…${poDef.name}に阻まれ2部残留`:`入替戦敗退…${poChal.name}に敗れ2部降格`),detail:`1部10位 ${poDef.name} vs 2部3位 ${poChal.name} の入替戦結果が確定しました。`});
+  }
   if(pro.includes(myId)) news.push({id:uid('n'),season:s+1,round:1,title:`1部リーグ昇格＆放映権ボーナス ${fmtMoney(65,true)}！`,detail:`強化予算 ${fmtMoney(next.clubs[myId].budgetEurM)} で強豪クラブに挑めます！`});
+  else if(rel.includes(myId)) news.push({id:uid('n'),season:s+1,round:1,title:`2部降格…再建して1年での復帰を目指そう`,detail:`降格に伴う放映権縮小により強化予算は ${fmtMoney(next.clubs[myId].budgetEurM)} へ調整されました。`});
 
   // メンタリング継承・進化（師弟で増える分は上限なし・継承率は現行の約半分）
   sanitizeMentoringPairs(next);
@@ -2514,17 +2531,21 @@ function drawLivePitch(){
     ctx.fillText(tag.text,rx+tw/2,ry+8.5); ctx.restore();
   }
 
-  // 左上中継モードバッジ
+  // 左上中継モードバッジ（状態変化時のみDOM更新して60fps再生成を防止）
   const hb=document.getElementById('hl-badge');
   if(hb){
-    if(inClip && clip){
-      hb.className='absolute top-2 left-2 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide shadow pointer-events-none';
-      hb.innerHTML=`<span class="live-dot"></span><span>HIGHLIGHT · ${clip.tag} (${clip.minuteText})</span>`; hb.classList.add('inline-flex','items-center','gap-1.5');
-    } else if(!M.finished && M.minute>0 && ui.matchWatchMode==='highlight'){
-      hb.className='absolute top-2 left-2 px-2.5 py-1 rounded-full bg-slate-950/80 border border-slate-700 text-slate-200 text-[10px] font-semibold pointer-events-none';
-      hb.textContent='⏩ 試合進行中（見どころで自動再生）';
-    } else {
-      hb.className='hidden';
+    const nextKey = (inClip && clip) ? `clip:${clip.id}` : (!M.finished && M.minute>0 && ui.matchWatchMode==='highlight') ? 'hl_wait' : 'hidden';
+    if(hb.dataset.badgeKey !== nextKey){
+      hb.dataset.badgeKey = nextKey;
+      if(inClip && clip){
+        hb.className='absolute top-2 left-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide shadow pointer-events-none';
+        hb.innerHTML=`<span class="live-dot"></span><span>HIGHLIGHT · ${clip.tag} (${clip.minuteText})</span>`;
+      } else if(nextKey==='hl_wait'){
+        hb.className='absolute top-2 left-2 px-2.5 py-1 rounded-full bg-slate-950/80 border border-slate-700 text-slate-200 text-[10px] font-semibold pointer-events-none';
+        hb.textContent='試合進行中（見どころで自動再生）';
+      } else {
+        hb.className='hidden';
+      }
     }
   }
 

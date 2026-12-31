@@ -488,7 +488,11 @@ export function startNextSeason(
   const myTable = myClubBefore.division === 'D1' ? d1Table : d2Table;
   const myRank = myTable.findIndex((r) => r.clubId === prevState.playerClubId) + 1;
 
-  const topScorer = Object.values(players).sort((a, b) => b.seasonGoals - a.seasonGoals)[0];
+  const d1ClubIdSet = new Set(d1Table.map((r) => r.clubId));
+  const d1Scorers = Object.values(players).filter((p) => d1ClubIdSet.has(p.clubId));
+  const topScorer = (d1Scorers.length ? d1Scorers : Object.values(players)).sort(
+    (a, b) => b.seasonGoals - a.seasonGoals || b.seasonAssists - a.seasonAssists
+  )[0];
   const archive = {
     season,
     d1ChampionId: d1Table[0].clubId,
@@ -515,34 +519,55 @@ export function startNextSeason(
   const netProfit = Math.round((tvAndPrize - totalWages * 0.55 - facUpkeep) * 10) / 10;
   myClub.budgetEurM = Math.max(8, Math.round((myClub.budgetEurM + netProfit) * 10) / 10);
 
-  newsOut.push({
-    id: nextId('news'),
-    season: season + 1,
-    round: 1,
-    category: 'season',
-    title: `年次決算：放映権・賞金 ${formatMoney(tvAndPrize)}（純増減 ${formatMoney(netProfit, true)}）`,
-    detail: `次シーズンの強化予算は ${formatMoney(myClub.budgetEurM)} です。`,
-  });
-
-  // 昇降格処理（クラブ格baseOvrも緩やかに追従）
+  // 昇降格処理（入替戦D1 10位 vs D2 3位＋クラブ格baseOvr緩やか追従）
   const relegatedIds = [d1Table[10].clubId, d1Table[11].clubId];
   const promotedIds = [d2Table[0].clubId, d2Table[1].clubId];
   const poChallenger = clubs[d2Table[2].clubId];
   const poDefender = clubs[d1Table[9].clubId];
-  if (Math.random() < 0.45) {
+  const poChallengerWon = Math.random() < 0.45;
+  if (poChallengerWon) {
     relegatedIds.push(poDefender.id);
     promotedIds.push(poChallenger.id);
   }
 
   for (const id of relegatedIds) {
     clubs[id].division = 'D2';
-    clubs[id].budgetEurM = Math.max(25, Math.round(clubs[id].budgetEurM * 0.55));
+    const curB = clubs[id].budgetEurM;
+    clubs[id].budgetEurM = Math.round(Math.min(curB, Math.max(8, Math.round(curB * 0.55 * 10) / 10)) * 10) / 10;
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.8) * 10) / 10, 65, 85);
   }
   for (const id of promotedIds) {
     clubs[id].division = 'D1';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 65) * 10) / 10;
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.8) * 10) / 10, 65, 85);
+  }
+
+  newsOut.push({
+    id: nextId('news'),
+    season: season + 1,
+    round: 1,
+    category: 'season',
+    title: `年次決算：放映権・賞金 ${formatMoney(tvAndPrize)}（純増減 ${formatMoney(netProfit, true)}）`,
+    detail: `昇降格精算後の次シーズン強化予算は ${formatMoney(myClub.budgetEurM)} です。`,
+  });
+
+  if (prevState.playerClubId === poChallenger.id || prevState.playerClubId === poDefender.id) {
+    const isChallenger = prevState.playerClubId === poChallenger.id;
+    const wonPo = isChallenger ? poChallengerWon : !poChallengerWon;
+    newsOut.push({
+      id: nextId('news'),
+      season: season + 1,
+      round: 1,
+      category: 'season',
+      title: wonPo
+        ? isChallenger
+          ? `昇格プレーオフ制覇！${poDefender.name}を下しD1昇格！`
+          : `入替戦勝利！${poChallenger.name}を退けD1残留決定！`
+        : isChallenger
+        ? `昇格プレーオフ惜敗…${poDefender.name}に阻まれD2残留`
+        : `入替戦敗退…${poChallenger.name}に敗れD2降格`,
+      detail: `D1 10位 ${poDefender.name} vs D2 3位 ${poChallenger.name} の入替戦結果が確定しました。`,
+    });
   }
 
   if (promotedIds.includes(prevState.playerClubId)) {
@@ -561,7 +586,7 @@ export function startNextSeason(
       round: 1,
       category: 'season',
       title: `D2降格…再建して1年での復帰を目指そう`,
-      detail: `若手の育成とアカデミー強化で再挑戦です。`,
+      detail: `降格に伴う放映権縮小により強化予算は ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ調整されました。`,
     });
   }
 

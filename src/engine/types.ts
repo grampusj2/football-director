@@ -339,6 +339,7 @@ export interface LiveMatchState {
   hYellows?: number;
   aYellows?: number;
   momentum?: number; // -100(アウェイ)〜+100(ホーム)
+  homeStadiumLv?: number;
   possSide?: 'home' | 'away';
   carrierIdx?: number;
   carrierName?: string;

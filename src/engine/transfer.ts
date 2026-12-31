@@ -235,9 +235,15 @@ export function processLoanedOutPlayersWeekly(opts: {
     if ((p.mainPosition === 'CF' || p.mainPosition === 'WG' || p.mainPosition === 'OMF') && Math.random() < 0.32) {
       p.loanGoals = (p.loanGoals || 0) + 1;
     }
+    const prevChem = p.chemistry;
+    const loanClub: Club = {
+      ...club,
+      weeklyTraining: 'balanced',
+    };
+    p.fatigue = Math.min(p.fatigue, 42);
     processWeeklyPlayerDevelopment({
       player: p,
-      club,
+      club: loanClub,
       playedMinutes: 85,
       matchRating: rating,
       season,
@@ -245,6 +251,8 @@ export function processLoanedOutPlayersWeekly(opts: {
       isPlayerClub: true,
       newsOut,
     });
+    p.fatigue = Math.min(p.fatigue, 48);
+    p.chemistry = prevChem;
     p.ovr = calcOVR(p.attributes, p.mainPosition);
   }
 }
