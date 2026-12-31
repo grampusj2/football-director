@@ -470,9 +470,9 @@ export function getMentoringInheritRate(
   kind: InheritableSkillOption['kind'],
   sameGroup: boolean
 ): number {
-  if (kind === 'from_plus') return sameGroup ? 0.09 : 0.07;
-  if (kind === 'upgrade_plus') return sameGroup ? 0.17 : 0.13;
-  return sameGroup ? 0.22 : 0.17;
+  if (kind === 'from_plus') return sameGroup ? 0.27 : 0.21;
+  if (kind === 'upgrade_plus') return sameGroup ? 0.51 : 0.39;
+  return sameGroup ? 0.66 : 0.51;
 }
 
 /**

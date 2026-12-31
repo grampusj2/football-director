@@ -531,9 +531,9 @@ const getSkillLevel = (sks, base) => { if(!Array.isArray(sks)||!sks.length) retu
 const getSkillPower = (sks, base) => { const lv=getSkillLevel(sks,base); return lv===2?2.8:lv===1?1.0:0; };
 const countPlusSkills = sks => (sks||[]).filter(isPlusSkill).length;
 function getMentoringInheritRate(kind, sameGroup){
-  if(kind==='from_plus') return sameGroup?0.09:0.07;
-  if(kind==='upgrade_plus') return sameGroup?0.17:0.13;
-  return sameGroup?0.22:0.17;
+  if(kind==='from_plus') return sameGroup?0.27:0.21;
+  if(kind==='upgrade_plus') return sameGroup?0.51:0.39;
+  return sameGroup?0.66:0.51;
 }
 function normalizeSkills(raw){
   if(!Array.isArray(raw)) return [];
