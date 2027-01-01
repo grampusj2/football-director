@@ -25,8 +25,8 @@ export const LEAGUE_CONFIGS: Record<LeagueId, LeagueConfig> = {
     shortName: 'ENG',
     country: 'イングランド',
     homeRegion: 'ENG',
-    divisions: ['D1', 'D2', 'D3'],
-    divisionLabels: { D1: 'プレミアリーグ', D2: 'チャンピオンシップ', D3: 'リーグ1' },
+    divisions: ['D1', 'D2', 'D3', 'D4'],
+    divisionLabels: { D1: 'プレミアリーグ', D2: 'チャンピオンシップ', D3: 'リーグ1', D4: 'リーグ2' },
     cupName: 'ロイヤルカップ',
     intlSlots: 3,
     prestige: 100,
@@ -102,7 +102,7 @@ export const LEAGUE_CONFIGS: Record<LeagueId, LeagueConfig> = {
 export function calcInitialReputation(m: Pick<ClubMaster, 'leagueId' | 'division' | 'baseOvr' | 'reputation'>): number {
   if (typeof m.reputation === 'number') return m.reputation;
   const lgPrestige = LEAGUE_CONFIGS[m.leagueId]?.prestige ?? 90;
-  const divAdj = m.division === 'D1' ? 0 : m.division === 'D2' ? -14 : -24;
+  const divAdj = m.division === 'D1' ? 0 : m.division === 'D2' ? -14 : m.division === 'D3' ? -24 : -32;
   const ovrScore = (m.baseOvr - 58) * 1.9 + 46;
   const raw = ovrScore * 0.78 + lgPrestige * 0.22 + divAdj * 0.65;
   return Math.max(30, Math.min(99, Math.round(raw)));
@@ -218,7 +218,21 @@ export const ALL_CLUB_MASTERS: ClubMaster[] = [
   makeClub({ id:'linc', leagueId:'ENG', division:'D3', name:'リンカンFC', shortName:'LNC', regionName:'リンカン', baseOvr:61.5, budgetEurM:13, color:'#b91c1c', accent:'#e2e8f0', founded:1884, stadium:'キャッスル・バンク', expectation:'中位安定', logo:{ shape:'crest', pattern:'stripes', icon:'castle' }, desc:'規律ある守備と電光石火の反撃', history:'統率された守備陣形と素早い反撃でカップ戦の波乱を起こす市民クラブ。', tactics:T.lc442 }),
   makeClub({ id:'exet', leagueId:'ENG', division:'D3', name:'エクセターFC', shortName:'EXT', regionName:'エクセター', baseOvr:61.0, budgetEurM:12, color:'#dc2626', accent:'#1e293b', founded:1901, stadium:'セント・パーク', expectation:'D3定着・育成', logo:{ shape:'shield', pattern:'stripes', icon:'star' }, desc:'サポーター所有・地域密着のパス戦術', history:'揺るぎないアカデミー育成とボールを大切にする攻撃思想を貫く市民クラブ。', tactics:T.bal352 }),
   makeClub({ id:'shrw', leagueId:'ENG', division:'D3', name:'シュルーズベリーFC', shortName:'SHR', regionName:'シュルーズベリー', baseOvr:60.5, budgetEurM:11, color:'#1e3a8a', accent:'#facc15', founded:1886, stadium:'リバー・メドウ', expectation:'D3残留', logo:{ shape:'circle', pattern:'stripes', icon:'lion' }, desc:'泥臭い堅守で生き残るクラブ', history:'5バックでゴール前を固める割り切った戦い方で予算差を覆すしぶとさを誇る。', tactics:T.lc532 }),
-  makeClub({ id:'carl', leagueId:'ENG', division:'D3', name:'カーライルFC', shortName:'CRL', regionName:'カーライル', baseOvr:59.5, budgetEurM:10, color:'#0284c7', accent:'#ef4444', founded:1904, stadium:'フォート・パーク', expectation:'D3残留（最難関）', logo:{ shape:'crest', pattern:'sash', icon:'castle' }, desc:'最北部・最小予算からの下剋上物語', history:'国境都市に本拠を構える国内3部最小クラスの挑戦者。ここから欧州王者を目指せ。', tactics:T.lc532 }),
+  makeClub({ id:'carl', leagueId:'ENG', division:'D3', name:'カーライルFC', shortName:'CRL', regionName:'カーライル', baseOvr:59.5, budgetEurM:10, color:'#0284c7', accent:'#ef4444', founded:1904, stadium:'フォート・パーク', expectation:'D3残留', logo:{ shape:'crest', pattern:'sash', icon:'castle' }, desc:'最北部・粘り強い地域クラブ', history:'国境都市に本拠を構える不屈のクラブ。限られた予算と団結力で上位勢に挑み続ける。', tactics:T.lc532 }),
+
+  // D4 (12)
+  makeClub({ id:'stkp', leagueId:'ENG', division:'D4', name:'ストックポートFC', shortName:'STK', regionName:'ストックポート', baseOvr:59.0, budgetEurM:9, color:'#1d4ed8', accent:'#f8fafc', founded:1883, stadium:'エッジリー・パーク', expectation:'D4優勝・即時昇格', logo:{ shape:'shield', pattern:'solid', icon:'crown' }, desc:'4部最大の戦力・積極投資で昇格最有力', history:'北西部の伝統クラブ。近年勢いを取り戻し、4部随一の戦力で3部昇格を狙う。', tactics:T.pos4231 }),
+  makeClub({ id:'wrxh', leagueId:'ENG', division:'D4', name:'レクサムFC', shortName:'WRX', regionName:'レクサム', baseOvr:58.5, budgetEurM:9, color:'#dc2626', accent:'#f8fafc', founded:1864, stadium:'レースコース', expectation:'自動昇格（TOP2）', logo:{ shape:'crest', pattern:'solid', icon:'dragon' }, desc:'世界最古級の古豪・熱狂と資金力', history:'ウェールズ最古のクラブ。注目を集める躍進で4部から一気に上位カテゴリーを目指す。', tactics:T.bal352 }),
+  makeClub({ id:'brad', leagueId:'ENG', division:'D4', name:'ブラッドフォードFC', shortName:'BRD', regionName:'ブラッドフォード', baseOvr:58.0, budgetEurM:8, color:'#7f1d1d', accent:'#f59e0b', founded:1903, stadium:'ヴァレー・パレード', expectation:'自動昇格（TOP2）', logo:{ shape:'shield', pattern:'stripes', icon:'hawk' }, desc:'4部屈指の大観衆・名門再建', history:'かつて1部でも戦った古豪。熱いサポーターの後押しを受け復活の狼煙を上げる。', tactics:T.sc442 }),
+  makeClub({ id:'mkdn', leagueId:'ENG', division:'D4', name:'ミルトンキーンズFC', shortName:'MKD', regionName:'ミルトンキーンズ', baseOvr:57.5, budgetEurM:8, color:'#475569', accent:'#eab308', founded:2004, stadium:'MKスタジアム', expectation:'昇格争い', logo:{ shape:'diamond', pattern:'sash', icon:'bolt' }, desc:'近代施設とポゼッション重視の新興派', history:'近代的なスタジアムと丁寧な繋ぎを武器に、若手主体でステップアップを狙う。', tactics:T.pos433 }),
+  makeClub({ id:'notc', leagueId:'ENG', division:'D4', name:'ノッツ・カウンティ', shortName:'NTC', regionName:'ノッティンガム', baseOvr:57.0, budgetEurM:7, color:'#1e293b', accent:'#f8fafc', founded:1862, stadium:'メドウ・レーン', expectation:'昇格争い', logo:{ shape:'shield', pattern:'stripes', icon:'star' }, desc:'世界最古のプロクラブ・攻撃的パスワーク', history:'1862年創設の世界最古参クラブ。白黒縦縞の誇りと果敢な攻撃サッカーが持ち味。', tactics:T.pos4231 }),
+  makeClub({ id:'donc', leagueId:'ENG', division:'D4', name:'ドンカスターFC', shortName:'DNC', regionName:'ドンカスター', baseOvr:56.5, budgetEurM:7, color:'#e11d48', accent:'#f8fafc', founded:1879, stadium:'エコ・パワー', expectation:'上位フィニッシュ', logo:{ shape:'circle', pattern:'hoops', icon:'lion' }, desc:'赤白ボーダー・組織力と縦の推進力', history:'ヨークシャー南部の古豪。コンパクトな陣形と鋭いサイドアタックで上位を窺う。', tactics:T.sc4231 }),
+  makeClub({ id:'wimb', leagueId:'ENG', division:'D4', name:'ウィンブルドンFC', shortName:'WMB', regionName:'ロンドン南部', baseOvr:56.0, budgetEurM:6, color:'#1e3a8a', accent:'#facc15', founded:2002, stadium:'プラウ・レーン', expectation:'中位上位', logo:{ shape:'crest', pattern:'halves', icon:'hawk' }, desc:'ファン創設の不屈の闘志・ハードワーク', history:'サポーターの手で再興された市民クラブ。球際の激しさと団結力で格上を苦しめる。', tactics:T.lc442 }),
+  makeClub({ id:'gils', leagueId:'ENG', division:'D4', name:'ジリンガムFC', shortName:'GIL', regionName:'ジリンガム', baseOvr:55.5, budgetEurM:6, color:'#2563eb', accent:'#f8fafc', founded:1893, stadium:'プリーストフィールド', expectation:'中位安定', logo:{ shape:'shield', pattern:'solid', icon:'anchor' }, desc:'ケント州の雄・堅守とセットプレー', history:'南東部の堅実なクラブ。高さのある最終ラインとセットプレーで確実に勝ち点を積む。', tactics:T.lc4231 }),
+  makeClub({ id:'swin', leagueId:'ENG', division:'D4', name:'スウィンドンFC', shortName:'SWN', regionName:'スウィンドン', baseOvr:55.5, budgetEurM:6, color:'#b91c1c', accent:'#f8fafc', founded:1879, stadium:'カウンティ・グラウンド', expectation:'中位安定', logo:{ shape:'circle', pattern:'solid', icon:'star' }, desc:'赤い攻撃陣・育成とスピード重視', history:'攻撃的な若手アタッカーを積極的に起用し、大胆な仕掛けで観客を沸かせる。', tactics:T.bal433 }),
+  makeClub({ id:'colc', leagueId:'ENG', division:'D4', name:'コルチェスターFC', shortName:'COL', regionName:'コルチェスター', baseOvr:55.0, budgetEurM:5, color:'#0369a1', accent:'#f8fafc', founded:1937, stadium:'コミュニティ・パーク', expectation:'D4定着・育成', logo:{ shape:'shield', pattern:'stripes', icon:'hawk' }, desc:'東部アカデミー育成・粘り強い守備', history:'堅実な育成網から生え抜きを育て上げ、限られた予算でリーグ定着を目指す。', tactics:T.bal442 }),
+  makeClub({ id:'grim', leagueId:'ENG', division:'D4', name:'グリムズビーFC', shortName:'GRM', regionName:'グリムズビー', baseOvr:54.5, budgetEurM:5, color:'#334155', accent:'#f8fafc', founded:1878, stadium:'ブランデル・パーク', expectation:'D4残留', logo:{ shape:'crest', pattern:'stripes', icon:'anchor' }, desc:'北海港町の闘魂・全員守備カウンター', history:'潮風吹く港町の伝統クラブ。泥臭い守備と一発のカウンターで下剋上を狙う。', tactics:T.lc532 }),
+  makeClub({ id:'accr', leagueId:'ENG', division:'D4', name:'アクリントンFC', shortName:'ACC', regionName:'アクリントン', baseOvr:54.0, budgetEurM:4, color:'#991b1b', accent:'#f8fafc', founded:1968, stadium:'クラウン・グラウンド', expectation:'D4残留（最難関）', logo:{ shape:'circle', pattern:'solid', icon:'crown' }, desc:'4部最小予算・ゼロからの下剋上物語', history:'イングランド4部最小規模の挑戦者。ここから欧州王者へと導く究極のキャリアに挑め。', tactics:T.lc532 }),
 
   // ================= ESP（24クラブ：D1/D2） =================
   // D1 (12)
@@ -428,13 +442,17 @@ export function generateRandomClubMaster(
       ? Math.round((73.5 + Math.random() * 5.5) * 2) / 2
       : validDiv === 'D2'
       ? Math.round((66.0 + Math.random() * 5.0) * 2) / 2
-      : Math.round((59.5 + Math.random() * 5.0) * 2) / 2;
+      : validDiv === 'D3'
+      ? Math.round((59.5 + Math.random() * 5.0) * 2) / 2
+      : Math.round((54.5 + Math.random() * 4.0) * 2) / 2;
   const budgetEurM =
     validDiv === 'D1'
       ? Math.round(95 + (baseOvr - 73.5) * 16 + (Math.random() * 18 - 9))
       : validDiv === 'D2'
       ? Math.round(22 + (baseOvr - 66.0) * 4.0 + (Math.random() * 4 - 2))
-      : Math.round(10 + (baseOvr - 59.5) * 1.8 + (Math.random() * 2 - 1));
+      : validDiv === 'D3'
+      ? Math.round(10 + (baseOvr - 59.5) * 1.8 + (Math.random() * 2 - 1))
+      : Math.round(5 + (baseOvr - 54.5) * 1.0 + (Math.random() * 1.2 - 0.6));
   const formation = pickOne<Tactics['formation']>(['4-3-3', '4-2-3-1', '4-4-2', '3-5-2', '5-3-2']);
   const attack = pickOne<Tactics['attack']>(['possession', 'short_counter', 'long_counter', 'balanced']);
   const line = pickOne<Tactics['line']>(['high', 'mid', 'low']);
@@ -446,7 +464,9 @@ export function generateRandomClubMaster(
       ? baseOvr >= 78 ? '上位フィニッシュ' : baseOvr >= 75.5 ? '中位安定' : 'D1残留'
       : validDiv === 'D2'
       ? baseOvr >= 70.0 ? '昇格争い' : baseOvr >= 67.5 ? '中位上位・育成' : 'D2残留'
-      : baseOvr >= 63.0 ? 'D2昇格挑戦' : 'D3残留・ゼロから再建';
+      : validDiv === 'D3'
+      ? baseOvr >= 63.0 ? 'D2昇格挑戦' : 'D3残留'
+      : baseOvr >= 57.0 ? 'D3昇格挑戦' : 'D4残留・ゼロから再建';
   return {
     id: `custom_${Date.now().toString(36).slice(-4)}_${Math.floor(Math.random() * 999)}`,
     isCustom: true,
@@ -458,7 +478,7 @@ export function generateRandomClubMaster(
     shortName,
     regionName: city,
     baseOvr,
-    budgetEurM: Math.max(8, budgetEurM),
+    budgetEurM: Math.max(4, budgetEurM),
     color,
     accent,
     founded: 2026,

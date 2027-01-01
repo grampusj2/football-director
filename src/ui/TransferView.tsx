@@ -607,6 +607,7 @@ export const TransferView: React.FC = () => {
                 <option value="D1">1部（D1）</option>
                 <option value="D2">2部（D2）</option>
                 <option value="D3">3部（D3）</option>
+                <option value="D4">4部（D4）</option>
               </select>
               <div className="inline-flex rounded-md bg-slate-900 border border-slate-800 p-0.5 gap-0.5">
                 {(['ALL', 'GK', 'DF', 'MF', 'FW'] as PosFilter[]).map((pf) => (
@@ -1117,14 +1118,14 @@ export const TransferView: React.FC = () => {
         )}
       </div>
 
-      {/* 自クラブ選手：実在クラブへのレンタル放出・買取OP行使・売却 */}
+      {/* 自クラブ選手：クラブ間レンタル放出・買取OP行使・売却 */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
           <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
             <Plane className="w-4 h-4 text-sky-400" />
-            自クラブ編成管理（実在クラブ間レンタル・買取OP・売却）
+            自クラブ編成管理（クラブ間レンタル・買取OP・売却）
           </h3>
-          <span className="text-slate-400">U-23の若手は国内外の実在クラブへ武者修行に出せます</span>
+          <span className="text-slate-400">U-23の若手は国内外のクラブへレンタル放出できます</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] leading-relaxed">
@@ -1133,7 +1134,7 @@ export const TransferView: React.FC = () => {
               <CheckCircle2 className="w-3.5 h-3.5" /> レンタル放出のメリット
             </div>
             <div className="text-slate-200">
-              移籍先の実在クラブで毎節実戦出場し成長します（他国リーグへ出しても毎週リアルに成長）。年次決算の年俸負担から除外され、シーズン終了後に自動帰還します。
+              移籍先のクラブで毎節実戦出場し成長します（他国リーグへ出しても毎週成長）。年次決算の年俸負担から除外され、シーズン終了後に自動帰還します。
             </div>
           </div>
           <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-0.5">
@@ -1559,7 +1560,7 @@ export const TransferView: React.FC = () => {
         </div>
       )}
 
-      {/* 実在クラブ間レンタル放出先ピッカーモーダル */}
+      {/* クラブ間レンタル放出先ピッカーモーダル */}
       {loanPickerPlayer && (
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3"

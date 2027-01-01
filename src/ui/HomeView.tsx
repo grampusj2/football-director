@@ -352,7 +352,9 @@ export const HomeView: React.FC = () => {
                 シーズン{game.season}終了！ 最終順位：{activeLg.shortName}・{myDivLabel} {myRowIdx + 1}位（勝点 {myRow?.points ?? 0}）
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                {myDomDiv === 'D3' && hasD3 && myRowIdx < 2
+                {myDomDiv === 'D4' && myRowIdx < 2
+                  ? '2位以内確定！来シーズンから3部（D3）へ自動昇格します。'
+                  : myDomDiv === 'D3' && hasD3 && myRowIdx < 2
                   ? '2位以内確定！来シーズンから2部（D2）へ自動昇格します。'
                   : myDomDiv === 'D2' && myRowIdx < 2
                   ? '2位以内確定！来シーズンから1部（D1）へ自動昇格します。'

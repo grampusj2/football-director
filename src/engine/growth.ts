@@ -435,18 +435,20 @@ export function generateCpuReplacementPlayer(
       ? clamp(club.baseOvr, 73, 85)
       : club.division === 'D2'
       ? clamp(club.baseOvr, 65, 73)
-      : clamp(club.baseOvr, 58, 65);
+      : club.division === 'D3'
+      ? clamp(club.baseOvr, 58, 65)
+      : clamp(club.baseOvr, 53, 59);
   const isYouthRegen = Math.random() < 0.7;
   const age = isYouthRegen
     ? 18 + Math.floor(Math.random() * 3)
     : 21 + Math.floor(Math.random() * 4);
   const targetOVR = isYouthRegen
-    ? clamp(Math.round(tierOvr - 6 + Math.random() * 4), 50, 80)
-    : clamp(Math.round(tierOvr - 2 + Math.random() * 3), 53, 86);
+    ? clamp(Math.round(tierOvr - 6 + Math.random() * 4), 46, 80)
+    : clamp(Math.round(tierOvr - 2 + Math.random() * 3), 49, 86);
   const wkBonus = Math.random() < 0.06 ? 5 : 0;
   const forcePA = clamp(
     Math.round(tierOvr + randGauss(1.0, 4.2) + wkBonus),
-    Math.max(targetOVR + 2, 56),
+    Math.max(targetOVR + 2, 53),
     Math.min(95, Math.round(tierOvr + 12))
   );
   const homeProb = club.division === 'D1' ? 0.45 : club.division === 'D2' ? 0.65 : 0.82;

@@ -1,6 +1,6 @@
 // コアゲームデータ型定義（UI非依存・純粋TypeScript）
 
-export type DomesticDivision = 'D1' | 'D2' | 'D3';
+export type DomesticDivision = 'D1' | 'D2' | 'D3' | 'D4';
 export type Division = DomesticDivision | 'INTL';
 export type LeagueId = 'ENG' | 'ESP' | 'GER' | 'ITA' | 'FRA' | 'EUR';
 export type TransferWindowStatus = 'summer' | 'winter' | 'closed';
@@ -154,7 +154,7 @@ export interface Player {
   seasonAssists: number;
   seasonRatingSum: number;
   history: PlayerSeasonStats[];
-  /** 実在クラブ間レンタル情報（clubId=貸出先、loanFromClubId=保有元） */
+  /** クラブ間レンタル情報（clubId=貸出先、loanFromClubId=保有元） */
   loanFromClubId?: string;
   loanBuyOptionEurM?: number;
   /** 互換：旧レンタル武者修行中フラグと成績 */
@@ -496,6 +496,8 @@ export interface SeasonArchive {
   d2ChampionName: string;
   d3ChampionId?: string;
   d3ChampionName?: string;
+  d4ChampionId?: string;
+  d4ChampionName?: string;
   cupChampionId?: string;
   cupChampionName?: string;
   intlChampionId?: string;

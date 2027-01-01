@@ -487,11 +487,11 @@ export function createClubAndSquadFromMaster(
       ? 22 + Math.floor(Math.random() * 11)
       : 20 + Math.floor(Math.random() * 11);
     const ovrOff = isStarter ? randGauss(0.8, 1.8) : isYouth ? randGauss(-6.5, 2.1) : randGauss(-2.5, 1.6);
-    const targetOVR = clamp(Math.round(m.baseOvr + ovrOff), 50, 91);
+    const targetOVR = clamp(Math.round(m.baseOvr + ovrOff), 46, 91);
     const forcePA = isYouth
-      ? clamp(Math.round(m.baseOvr + randGauss(1.5, 4.2)), Math.max(targetOVR + 3, 58), Math.min(94, Math.round(m.baseOvr + 11)))
+      ? clamp(Math.round(m.baseOvr + randGauss(1.5, 4.2)), Math.max(targetOVR + 3, 54), Math.min(94, Math.round(m.baseOvr + 11)))
       : undefined;
-    const isHomeSlot = homeSlots.has(idx) || (m.division === 'D3' && Math.random() < 0.78);
+    const isHomeSlot = homeSlots.has(idx) || ((m.division === 'D3' || m.division === 'D4') && Math.random() < 0.8);
     const region: Region = isHomeSlot ? homeRegion : pick(regWeights);
     const p = generatePlayer({
       clubId: m.id,

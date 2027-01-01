@@ -1,4 +1,4 @@
-// 移籍ウィンドウ・2段階交渉・実在クラブ間レンタル・CPU間移籍・世界移籍市場（縮小版+フリー）・施設投資エンジン
+// 移籍ウィンドウ・2段階交渉・クラブ間レンタル・CPU間移籍・世界移籍市場（縮小版+フリー）・施設投資エンジン
 import { formatMoney, FACILITY_UPGRADE_COSTS, LEAGUE_CONFIGS, REGION_UNLOCK_LV } from './constants';
 import { assignUniqueSquadNumber, autoPickLineup, calcOVR, clamp, estimateValueEurM, estimateWageEurM, generatePlayer, nextId, pick, randGauss } from './generator';
 import { processWeeklyPlayerDevelopment } from './growth';
@@ -202,12 +202,12 @@ export function generateTransferMarket(scoutLv: number, clubDiv: DomesticDivisio
       : isVeteranMentor
       ? 28 + Math.floor(Math.random() * 5)
       : 22 + Math.floor(Math.random() * 7);
-    const baseOvr = clubDiv === 'D1' ? 74 : clubDiv === 'D2' ? 67 : 61;
-    const minOvr = clubDiv === 'D3' ? 52 : 58;
+    const baseOvr = clubDiv === 'D1' ? 74 : clubDiv === 'D2' ? 67 : clubDiv === 'D3' ? 61 : 56;
+    const minOvr = clubDiv === 'D4' ? 48 : clubDiv === 'D3' ? 52 : 58;
     const targetOVR = isFreeAgent
       ? clamp(Math.round(randGauss(baseOvr - 1, 3.8)), minOvr, 82)
       : isVeteranMentor
-      ? clamp(Math.round(randGauss(baseOvr + 2, 2.5)), clubDiv === 'D3' ? 60 : 66, 83)
+      ? clamp(Math.round(randGauss(baseOvr + 2, 2.5)), clubDiv === 'D4' ? 54 : clubDiv === 'D3' ? 60 : 66, 83)
       : clamp(Math.round(randGauss(isYoungGem ? baseOvr - 2 : baseOvr + 1, 4.2)), minOvr, 85);
     const forcePA = isYoungGem
       ? clamp(Math.round(targetOVR + 7 + Math.random() * 12), targetOVR + 4, 92)
@@ -288,6 +288,7 @@ export function evaluateMarketNegotiation(
 }
 
 const DIVISION_TIER: Record<Division, number> = {
+  D4: 0,
   D3: 1,
   D2: 2,
   D1: 3,
@@ -534,7 +535,7 @@ export function evaluatePersonalTerms(opts: {
   };
 }
 
-/** 実在クラブ間レンタル放出先の候補（国内外4〜5クラブ）を選定 */
+/** クラブ間レンタル放出先の候補（国内外4〜5クラブ）を選定 */
 export function findLoanOutDestinations(
   player: Player,
   ownerClub: Club,
@@ -552,7 +553,7 @@ export function findLoanOutDestinations(
   });
   const pool = candidates.length > 0
     ? candidates
-    : Object.values(clubs).filter((c) => c.id !== ownerClub.id && (c.division === 'D2' || c.division === 'D3'));
+    : Object.values(clubs).filter((c) => c.id !== ownerClub.id && (c.division === 'D2' || c.division === 'D3' || c.division === 'D4'));
 
   const domestic = pool.filter((c) => c.leagueId === ownerClub.leagueId);
   const abroad = pool.filter((c) => c.leagueId !== ownerClub.leagueId);
@@ -924,7 +925,8 @@ export function maybeGenerateIncomingOffers(opts: {
   if (win === 'closed' && Math.random() > 0.35) return offers;
 
   const myClub = clubs[playerClubId];
-  const minYoungOvr = myClub.division === 'D3' ? 64 : myClub.division === 'D2' ? 70 : 77;
+  const minYoungOvr =
+    myClub.division === 'D4' ? 59 : myClub.division === 'D3' ? 64 : myClub.division === 'D2' ? 70 : 77;
   const candidates = Object.values(players).filter(
     (p) =>
       p.clubId === playerClubId &&

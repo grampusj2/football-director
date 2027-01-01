@@ -98,6 +98,7 @@ const INTL_WIN_PRIZE = 35.0;
 const INTL_RUNNER_UP_PRIZE = 10.0;
 
 const DIV_RANK_WEIGHT: Record<Club['division'], number> = {
+  D4: 0,
   D3: 1,
   D2: 2,
   D1: 3,
@@ -165,7 +166,7 @@ export function getNextUserFixture(game: GameState): Fixture | undefined {
   );
 }
 
-/** 国内カップ戦（選択国の全クラブ参加：36/24/12クラブ対応）を初期化 */
+/** 国内カップ戦（選択国の全クラブ参加：48/36/24/12クラブ対応）を初期化 */
 export function initDomesticCup(
   season: number,
   clubs: Record<string, Club>,
@@ -178,8 +179,18 @@ export function initDomesticCup(
   let r1Clubs: Club[] = [];
   let byeClubIds: string[] = [];
 
-  if (domestic.length >= 30) {
-    // 36クラブ（ENG）：D3の8クラブがR1、残り28がR32シード
+  if (domestic.length >= 42) {
+    // 48クラブ（ENG 4部制）：D1全12＋D2上位4＝16シードがR32登場、残り32クラブ（D4全12＋D3全12＋D2下位8）がR1（16試合）
+    stageOrder = ['R1', 'R32', 'R16', 'QF', 'SF', 'F'];
+    const d1Clubs = domestic.filter((c) => c.division === 'D1');
+    const d2Sorted = [...domestic.filter((c) => c.division === 'D2')].sort((a, b) => b.baseOvr - a.baseOvr);
+    const seedCount = Math.max(0, 64 - domestic.length); // 48 -> 16シード
+    const seeds = [...d1Clubs, ...d2Sorted].slice(0, seedCount);
+    const seedSet = new Set(seeds.map((c) => c.id));
+    byeClubIds = seeds.map((c) => c.id);
+    r1Clubs = shuffle(domestic.filter((c) => !seedSet.has(c.id)));
+  } else if (domestic.length >= 30) {
+    // 36クラブ：D3の8クラブがR1、残り28がR32シード
     stageOrder = ['R1', 'R32', 'R16', 'QF', 'SF', 'F'];
     const d3Clubs = shuffle(domestic.filter((c) => c.division === 'D3'));
     r1Clubs = d3Clubs.slice(0, 8);

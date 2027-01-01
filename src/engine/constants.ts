@@ -274,7 +274,8 @@ export function formatMoney(m: number, showSign = false): string {
 export const DIVISION_LABELS: Record<Division, string> = {
   D1: '1部（D1・プレミア）',
   D2: '2部（D2・チャンピオンシップ）',
-  D3: '3部（D3・リーグワン）',
+  D3: '3部（D3・リーグ1）',
+  D4: '4部（D4・リーグ2）',
   INTL: '海外強豪（国際）',
 };
 
@@ -282,6 +283,7 @@ export const DIVISION_SHORT_LABELS: Record<Division, string> = {
   D1: '1部リーグ',
   D2: '2部リーグ',
   D3: '3部リーグ',
+  D4: '4部リーグ',
   INTL: '海外強豪',
 };
 

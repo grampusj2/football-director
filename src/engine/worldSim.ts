@@ -380,15 +380,38 @@ export function processLightLeaguesSeasonEnd(opts: {
         if (!clubs[id]) continue;
         clubs[id].division = 'D3';
         clubs[id].budgetEurM = Math.max(8, Math.round(clubs[id].budgetEurM * 0.68 * 10) / 10);
-        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.7) * 10) / 10, 58, 86);
+        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.7) * 10) / 10, 53, 86);
         clubs[id].reputation = clamp((clubs[id].reputation ?? 55) - 2, 30, 99);
       }
       for (const id of toD2) {
         if (!clubs[id]) continue;
         clubs[id].division = 'D2';
         clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 14) * 10) / 10;
-        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.7) * 10) / 10, 58, 86);
+        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.7) * 10) / 10, 53, 86);
         clubs[id].reputation = clamp((clubs[id].reputation ?? 48) + 2, 30, 99);
+      }
+    }
+
+    const d4Rows = lg.divisions.D4?.standings ?? [];
+    if (d3Rows.length >= 12 && d4Rows.length >= 12) {
+      const def = clubs[d3Rows[9].clubId];
+      const cha = clubs[d4Rows[2].clubId];
+      const poChaWon = def && cha ? Math.random() < clamp(0.45 + (cha.baseOvr - def.baseOvr) * 0.04, 0.2, 0.8) : false;
+      const toD4 = [d3Rows[10].clubId, d3Rows[11].clubId, ...(poChaWon ? [d3Rows[9].clubId] : [])];
+      const toD3 = [d4Rows[0].clubId, d4Rows[1].clubId, ...(poChaWon ? [d4Rows[2].clubId] : [])];
+      for (const id of toD4) {
+        if (!clubs[id]) continue;
+        clubs[id].division = 'D4';
+        clubs[id].budgetEurM = Math.max(4, Math.round(clubs[id].budgetEurM * 0.72 * 10) / 10);
+        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.7) * 10) / 10, 53, 86);
+        clubs[id].reputation = clamp((clubs[id].reputation ?? 44) - 2, 30, 99);
+      }
+      for (const id of toD3) {
+        if (!clubs[id]) continue;
+        clubs[id].division = 'D3';
+        clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 7) * 10) / 10;
+        clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.7) * 10) / 10, 53, 86);
+        clubs[id].reputation = clamp((clubs[id].reputation ?? 38) + 2, 30, 99);
       }
     }
 
@@ -397,7 +420,8 @@ export function processLightLeaguesSeasonEnd(opts: {
       if (c.leagueId !== lgId) continue;
       if (c.division === 'D1') c.budgetEurM = clamp(c.budgetEurM, 65, 420);
       else if (c.division === 'D2') c.budgetEurM = clamp(c.budgetEurM, 16, 110);
-      else c.budgetEurM = clamp(c.budgetEurM, 8, 48);
+      else if (c.division === 'D3') c.budgetEurM = clamp(c.budgetEurM, 8, 48);
+      else c.budgetEurM = clamp(c.budgetEurM, 4, 24);
     }
   }
 

@@ -37,15 +37,19 @@ const PRESS_JP: Record<Tactics['press'], string> = {
 type TitleMode = DomesticDivision | 'CUSTOM';
 
 export const TitleScreen: React.FC = () => {
-  const { hasSavedGame, savedSummary, loadSavedCareer, startNewCareer, importSaveJson } = useGameStore();
+  const { slotSummaries, activeSlot, loadSavedCareer, startNewCareer, deleteSaveSlot, importSaveJson } = useGameStore();
   const [leagueId, setLeagueId] = useState<LeagueId>('ENG');
-  const [mode, setMode] = useState<TitleMode>('D3');
+  const [mode, setMode] = useState<TitleMode>('D4');
   const [clubIdx, setClubIdx] = useState(0);
-  const [customDiv, setCustomDiv] = useState<DomesticDivision>('D3');
-  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D3', 'ENG'));
+  const [customDiv, setCustomDiv] = useState<DomesticDivision>('D4');
+  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D4', 'ENG'));
+  const [targetSlot, setTargetSlot] = useState<1 | 2>(() =>
+    !slotSummaries[1] ? 1 : !slotSummaries[2] ? 2 : activeSlot
+  );
   const [importError, setImportError] = useState<string | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
-  const [loadingSave, setLoadingSave] = useState(false);
+  const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<1 | 2 | null>(null);
+  const [loadingSlot, setLoadingSlot] = useState<1 | 2 | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -101,7 +105,7 @@ export const TitleScreen: React.FC = () => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const res = importSaveJson(String(reader.result || ''));
+      const res = importSaveJson(String(reader.result || ''), targetSlot);
       if (!res.ok) setImportError(res.error || '読込エラー');
     };
     reader.readAsText(file);
@@ -124,15 +128,17 @@ export const TitleScreen: React.FC = () => {
       ? sel.baseOvr >= 70.5 ? 2 : 1
       : 1;
   const reputation = calcInitialReputation(sel);
-  const ovrPct = Math.max(10, Math.min(100, Math.round(((sel.baseOvr - 56) / 30) * 100)));
+  const ovrPct = Math.max(10, Math.min(100, Math.round(((sel.baseOvr - 52) / 34) * 100)));
   const budPct =
     sel.division === 'D1'
       ? Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 320) * 100)))
       : sel.division === 'D2'
       ? Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 60) * 100)))
-      : Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 24) * 100)));
+      : sel.division === 'D3'
+      ? Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 24) * 100)))
+      : Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 12) * 100)));
   const starCount =
-    sel.baseOvr >= 82 ? 5 : sel.baseOvr >= 78.5 ? 4.5 : sel.baseOvr >= 75 ? 4 : sel.baseOvr >= 71.5 ? 3.5 : sel.baseOvr >= 68.5 ? 3 : sel.baseOvr >= 64.5 ? 2.5 : sel.baseOvr >= 61.5 ? 2 : 1.5;
+    sel.baseOvr >= 82 ? 5 : sel.baseOvr >= 78.5 ? 4.5 : sel.baseOvr >= 75 ? 4 : sel.baseOvr >= 71.5 ? 3.5 : sel.baseOvr >= 68.5 ? 3 : sel.baseOvr >= 64.5 ? 2.5 : sel.baseOvr >= 60 ? 2 : sel.baseOvr >= 56 ? 1.5 : 1;
 
   const cycleCustomColor = () => {
     const idx = CLUB_PALETTES.findIndex(([c]) => c === customClub.color);
@@ -154,6 +160,8 @@ export const TitleScreen: React.FC = () => {
     }));
   };
 
+  const targetSummary = slotSummaries[targetSlot];
+
   const executeStart = () => {
     setConfirmOverwrite(false);
     if (isCustom) {
@@ -163,27 +171,33 @@ export const TitleScreen: React.FC = () => {
         name: customClub.name.trim() || 'オリジナルFC',
         shortName: (customClub.shortName || 'NEW').toUpperCase().slice(0, 3),
       };
-      startNewCareer(cleaned.id, cleaned);
+      startNewCareer(cleaned.id, cleaned, targetSlot);
     } else {
-      startNewCareer(sel.id);
+      startNewCareer(sel.id, undefined, targetSlot);
     }
   };
 
   const handleStart = () => {
-    if (hasSavedGame && !confirmOverwrite) {
+    if (targetSummary && !confirmOverwrite) {
       setConfirmOverwrite(true);
       return;
     }
     executeStart();
   };
 
-  const handleResume = async () => {
-    setLoadingSave(true);
+  const handleResume = async (slot: 1 | 2) => {
+    setLoadingSlot(slot);
     try {
-      await loadSavedCareer();
+      await loadSavedCareer(slot);
     } finally {
-      setLoadingSave(false);
+      setLoadingSlot(null);
     }
+  };
+
+  const handleDelete = async (slot: 1 | 2) => {
+    setConfirmDeleteSlot(null);
+    await deleteSaveSlot(slot);
+    setTargetSlot(slot);
   };
 
   return (
@@ -209,35 +223,136 @@ export const TitleScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 保存済みキャリアの再開バナー */}
-        {hasSavedGame && (
-          <div className="bg-emerald-500/12 border-2 border-emerald-400/60 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-lg">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-emerald-300 tracking-wide">保存済みのキャリアがあります</div>
-              <div className="text-sm sm:text-base font-black text-white truncate mt-0.5">
-                {savedSummary
-                  ? `${savedSummary.clubName}（${savedSummary.leagueId ? `${LEAGUE_CONFIGS[savedSummary.leagueId].shortName}・` : ''}${savedSummary.division}・Season ${savedSummary.season} ${
-                      savedSummary.pendingLabel
-                        ? savedSummary.pendingLabel
-                        : savedSummary.round <= 22
-                        ? `第${savedSummary.round}節`
-                        : 'オフシーズン'
-                    }）`
-                  : '前回の続きから再開できます'}
+        {/* セーブスロット（最大2つ） */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {([1, 2] as const).map((slot) => {
+            const sum = slotSummaries[slot];
+            const isTarget = targetSlot === slot;
+            const isDeleting = confirmDeleteSlot === slot;
+            const isLoading = loadingSlot === slot;
+            return (
+              <div
+                key={slot}
+                className={`rounded-2xl border p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 transition shadow-lg ${
+                  sum
+                    ? isTarget
+                      ? 'bg-emerald-500/12 border-emerald-400/70'
+                      : 'bg-slate-900 border-slate-700'
+                    : isTarget
+                    ? 'bg-slate-900 border-sky-400/60'
+                    : 'bg-slate-900/70 border-slate-800'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[10px] font-bold">
+                        スロット {slot}
+                      </span>
+                      {sum ? (
+                        <span className="text-[10px] font-semibold text-emerald-300">保存済み</span>
+                      ) : (
+                        <span className="text-[10px] text-slate-500">空き</span>
+                      )}
+                      {isTarget && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[9px] font-bold">
+                          新規保存先
+                        </span>
+                      )}
+                    </div>
+                    {sum ? (
+                      <>
+                        <div className="text-sm font-black text-white truncate mt-1">{sum.clubName}</div>
+                        <div className="text-[11px] font-mono text-slate-400 truncate">
+                          {sum.leagueId ? `${LEAGUE_CONFIGS[sum.leagueId].shortName}・` : ''}
+                          {sum.division} ／ Season {sum.season}{' '}
+                          {sum.pendingLabel
+                            ? sum.pendingLabel
+                            : sum.round <= 22
+                            ? `第${sum.round}節`
+                            : 'オフシーズン'}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-slate-500 mt-1.5">
+                        新しいキャリアをこのスロットに保存できます
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {sum ? (
+                    isDeleting ? (
+                      <>
+                        <button
+                          onClick={() => {
+                            void handleDelete(slot);
+                          }}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-black text-xs cursor-pointer"
+                        >
+                          削除確定
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteSlot(null)}
+                          className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          disabled={loadingSlot !== null}
+                          onClick={() => {
+                            void handleResume(slot);
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-black text-xs transition cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          {isLoading ? '読込中...' : '再開する'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTargetSlot(slot);
+                            setConfirmOverwrite(false);
+                          }}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            isTarget
+                              ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          保存先に選択
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteSlot(slot)}
+                          className="py-1.5 px-2 rounded-lg bg-slate-950 hover:bg-rose-500/20 border border-slate-700 text-slate-400 hover:text-rose-300 text-[11px] cursor-pointer"
+                        >
+                          削除
+                        </button>
+                      </>
+                    )
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setTargetSlot(slot);
+                        setConfirmOverwrite(false);
+                      }}
+                      className={`w-full py-1.5 px-3 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                        isTarget
+                          ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {isTarget ? 'このスロットに新規作成（選択中）' : 'このスロットを新規保存先にする'}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-            <button
-              disabled={loadingSave}
-              onClick={() => {
-                void handleResume();
-              }}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-black text-sm transition cursor-pointer shadow shrink-0"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {loadingSave ? '読込中...' : '続きから再開する'}
-            </button>
-          </div>
-        )}
+            );
+          })}
+        </div>
 
         {importError && (
           <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">
@@ -245,7 +360,7 @@ export const TitleScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 就任クラブ選択パネル（6リーグ・144クラブ） */}
+        {/* 就任クラブ選択パネル（6リーグ・156クラブ） */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xl">
           {/* リーグ（国）切替タブ */}
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
@@ -273,10 +388,7 @@ export const TitleScreen: React.FC = () => {
           </div>
 
           {/* 部 / 新クラブ創設タブ */}
-          <div
-            className="grid gap-1.5 sm:gap-2"
-            style={{ gridTemplateColumns: `repeat(${lgCfg.divisions.length + 1}, minmax(0, 1fr))` }}
-          >
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-2">
             {lgCfg.divisions.map((div) => {
               const active = !isCustom && activeDiv === div;
               const colorCls =
@@ -284,7 +396,9 @@ export const TitleScreen: React.FC = () => {
                   ? 'bg-sky-500 text-slate-950 border-sky-400 shadow'
                   : div === 'D2'
                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
-                  : 'bg-indigo-400 text-slate-950 border-indigo-300 shadow';
+                  : div === 'D3'
+                  ? 'bg-indigo-400 text-slate-950 border-indigo-300 shadow'
+                  : 'bg-violet-400 text-slate-950 border-violet-300 shadow';
               return (
                 <button
                   key={div}
@@ -356,7 +470,7 @@ export const TitleScreen: React.FC = () => {
               />
 
               {isCustom && (
-                <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-xs">
+                <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] text-slate-400 font-bold">参入:</span>
                     {lgCfg.divisions.map((div) => (
@@ -372,7 +486,7 @@ export const TitleScreen: React.FC = () => {
                             : 'bg-slate-950 text-slate-300 border-slate-700'
                         }`}
                       >
-                        {div === 'D1' ? '1部' : div === 'D2' ? '2部' : '3部'}
+                        {div === 'D1' ? '1部' : div === 'D2' ? '2部' : div === 'D3' ? '3部' : '4部'}
                       </button>
                     ))}
                   </div>
@@ -577,11 +691,11 @@ export const TitleScreen: React.FC = () => {
             </div>
           )}
 
-          {/* 下部：就任ボタン（既存セーブがある場合は誤上書き防止の2段階確認） */}
-          {confirmOverwrite ? (
+          {/* 下部：就任ボタン（選択中スロットに既存データがある場合は2段階確認） */}
+          {confirmOverwrite && targetSummary ? (
             <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-400/50 space-y-2 text-xs">
               <div className="font-bold text-amber-200 text-center">
-                保存済みのキャリア（{savedSummary ? `${savedSummary.clubName} S${savedSummary.season}` : '前回のデータ'}）を上書きして新しく始めますか？
+                スロット{targetSlot}のデータ（{targetSummary.clubName} S{targetSummary.season}）を上書きして新しく始めますか？
               </div>
               <div className="flex items-center justify-center gap-2">
                 <button
@@ -594,7 +708,7 @@ export const TitleScreen: React.FC = () => {
                   onClick={executeStart}
                   className="px-4 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-black cursor-pointer"
                 >
-                  上書きして新しく始める
+                  スロット{targetSlot}を上書きして開始
                 </button>
               </div>
             </div>
@@ -606,10 +720,10 @@ export const TitleScreen: React.FC = () => {
               {isCustom ? (
                 <>
                   <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>「{sel.name.trim() || 'オリジナルFC'}」を創設して監督就任する →</span>
+                  <span>スロット{targetSlot}に「{sel.name.trim() || 'オリジナルFC'}」を創設して開始 →</span>
                 </>
               ) : (
-                <span>このクラブで監督に就任する（{sel.name}） →</span>
+                <span>スロット{targetSlot}にこのクラブで就任する（{sel.name}） →</span>
               )}
             </button>
           )}

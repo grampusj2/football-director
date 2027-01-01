@@ -29,7 +29,7 @@ import { TrainingView } from './ui/TrainingView';
 import { TransferView } from './ui/TransferView';
 
 export const App: React.FC = () => {
-  const { game, hydrating, activeTab, setActiveTab, returnToTitle, hydrateFromBackup } = useGameStore();
+  const { game, hydrating, activeSlot, activeTab, setActiveTab, returnToTitle, hydrateFromBackup } = useGameStore();
 
   useEffect(() => {
     void hydrateFromBackup();
@@ -157,11 +157,11 @@ export const App: React.FC = () => {
 
           <div className="flex items-center gap-1.5 shrink-0">
             <span
-              title="操作のたびにブラウザへ自動保存され、リロードしてもそのまま復帰します"
+              title={`スロット${activeSlot}へ自動保存され、リロードしてもそのまま復帰します`}
               className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300"
             >
               <Check className="w-3 h-3" />
-              自動保存
+              Slot {activeSlot} 自動保存
             </span>
             <button
               onClick={returnToTitle}

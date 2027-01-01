@@ -77,20 +77,29 @@ import type {
 
 import {
   clearLegacyLocalSave,
+  deleteFromIndexedDb,
   extractSummaryFromGame,
   isExplicitTitleFlag,
   loadActiveMatchStorage,
+  loadActiveSlotStorage,
   loadActiveTabStorage,
   loadFromIndexedDb,
-  readSavedSummarySync,
+  readSlotSummariesSync,
+  SAVE_SLOTS,
   saveActiveMatchStorage,
+  saveActiveSlotStorage,
   saveActiveTabStorage,
-  saveSummaryStorage,
+  saveSlotSummariesStorage,
+  saveSlotSummaryStorage,
   saveToIndexedDb,
   setExplicitTitleFlag,
   STORAGE_KEY,
   type SavedCareerSummary,
+  type SaveSlotId,
+  type SlotSummaries,
 } from './saveStorage';
+
+export type { SaveSlotId, SavedCareerSummary, SlotSummaries };
 
 export type NavTab = 'home' | 'squad' | 'roster' | 'training' | 'academy' | 'transfer' | 'league' | 'match';
 
@@ -100,6 +109,8 @@ interface StoreState {
   game: GameState | null;
   activeTab: NavTab;
   selectedPlayerId: string | null;
+  activeSlot: SaveSlotId;
+  slotSummaries: SlotSummaries;
   hasSavedGame: boolean;
   hydrating: boolean;
   savedSummary: SavedCareerSummary | null;
@@ -110,9 +121,10 @@ interface StoreState {
   setActiveMatch: (match: LiveMatchState | null) => void;
   hydrateFromBackup: () => Promise<void>;
 
-  startNewCareer: (clubId: string, customClub?: import('../engine/constants').ClubMaster) => void;
-  loadSavedCareer: () => Promise<boolean>;
-  importSaveJson: (jsonText: string) => { ok: boolean; error?: string };
+  startNewCareer: (clubId: string, customClub?: import('../engine/constants').ClubMaster, slot?: SaveSlotId) => void;
+  loadSavedCareer: (slot?: SaveSlotId) => Promise<boolean>;
+  deleteSaveSlot: (slot: SaveSlotId) => Promise<void>;
+  importSaveJson: (jsonText: string, slot?: SaveSlotId) => { ok: boolean; error?: string };
   exportSaveJson: () => string;
   returnToTitle: () => void;
 
@@ -186,16 +198,19 @@ interface StoreState {
   proceedToNextSeason: (promotedYouthIds: string[], targetManagerClubId?: string) => void;
 }
 
-/** IndexedDBメイン保存（localStorageへは軽量サマリーのみ書き込む） */
-function persistGame(game: GameState | null): void {
-  if (!game) return;
-  saveSummaryStorage(extractSummaryFromGame(game));
+let currentActiveSlot: SaveSlotId = loadActiveSlotStorage();
+
+/** IndexedDBメイン保存（指定スロットへ書き込み＋localStorageへ軽量サマリー反映） */
+function persistGame(game: GameState | null, slot: SaveSlotId = currentActiveSlot): SlotSummaries {
+  if (!game) return readSlotSummariesSync();
+  const nextSummaries = saveSlotSummaryStorage(slot, extractSummaryFromGame(game));
   try {
     const serialized = JSON.stringify(game);
-    void saveToIndexedDb(serialized);
+    void saveToIndexedDb(serialized, slot);
   } catch (err) {
     console.warn('セーブデータのIndexedDB保存に失敗しました:', err);
   }
+  return nextSummaries;
 }
 
 function roundPlayerExp(exp: GameState['players'][string]['attributeExp']): GameState['players'][string]['attributeExp'] {
@@ -275,15 +290,17 @@ export function migrateGameState(raw: GameState): GameState {
     existingDivCounts.set(dk, (existingDivCounts.get(dk) ?? 0) + 1);
   }
 
-  // 不足している全144クラブを追加（選択国25名・他国20名）
-  let addedD3 = false;
+  // 不足している全156クラブを追加（選択国25名・他国20名）
+  const addedActiveDivs = new Set<DomesticDivision>();
   for (const m of ALL_CLUB_MASTERS) {
     if (sanitizedClubs[m.id]) continue;
     const lgMax = LEAGUE_CONFIGS[m.leagueId].divisions.length * 12;
     const dk = `${m.leagueId}_${m.division}`;
     if ((existingLeagueCounts.get(m.leagueId) ?? 0) >= lgMax) continue;
     if ((existingDivCounts.get(dk) ?? 0) >= 12) continue;
-    if (m.leagueId === activeLeagueId && m.division === 'D3') addedD3 = true;
+    if (m.leagueId === activeLeagueId && (m.division === 'D3' || m.division === 'D4')) {
+      addedActiveDivs.add(m.division);
+    }
     const sqSize: 25 | 20 = m.leagueId === activeLeagueId ? 25 : 20;
     const res = createClubAndSquadFromMaster(m, sqSize);
     sanitizedClubs[res.club.id] = res.club;
@@ -314,12 +331,13 @@ export function migrateGameState(raw: GameState): GameState {
     competition: f.competition ?? 'league',
   }));
 
-  if (addedD3 && LEAGUE_CONFIGS[activeLeagueId].divisions.includes('D3')) {
-    const d3Ids = Object.values(sanitizedClubs)
-      .filter((c) => c.leagueId === activeLeagueId && c.division === 'D3')
+  for (const div of addedActiveDivs) {
+    if (!LEAGUE_CONFIGS[activeLeagueId].divisions.includes(div)) continue;
+    const divIds = Object.values(sanitizedClubs)
+      .filter((c) => c.leagueId === activeLeagueId && c.division === div)
       .map((c) => c.id);
-    const d3Fx = generateDoubleRoundRobin(raw.season, 'D3', d3Ids);
-    for (const fx of d3Fx) {
+    const divFx = generateDoubleRoundRobin(raw.season, div, divIds);
+    for (const fx of divFx) {
       if (fx.round < raw.round) {
         const sim = simulateFixtureFast(fx, sanitizedClubs, sanitizedPlayers);
         fx.played = true;
@@ -329,24 +347,59 @@ export function migrateGameState(raw: GameState): GameState {
         fx.awayXg = Math.round(sim.aXg * 100) / 100;
       }
     }
-    fixtures = [...fixtures, ...d3Fx];
+    fixtures = [...fixtures, ...divFx];
   }
 
-  // 非選択5カ国の軽量ステートを初期化＆過去節キャッチアップ
+  // 非選択5カ国の軽量ステートを初期化（新規ディビジョン追加分も含む）＆過去節キャッチアップ
   const lightLeagues: Partial<Record<LeagueId, LightLeagueState>> = structuredClone(raw.lightLeagues ?? {});
-  const missingLight: LeagueId[] = [];
+  const catchupLightLeagues: LeagueId[] = [];
   for (const lgId of LEAGUE_ORDER) {
     if (lgId === activeLeagueId) continue;
-    if (!lightLeagues[lgId] || lightLeagues[lgId]!.season !== raw.season) {
-      lightLeagues[lgId] = initLightLeague(lgId, raw.season, sanitizedClubs);
-      missingLight.push(lgId);
+    const curLg = lightLeagues[lgId];
+    const reqDivs = LEAGUE_CONFIGS[lgId].divisions;
+    const missingAnyDiv = !curLg || curLg.season !== raw.season || reqDivs.some((d) => !curLg.divisions[d]);
+    if (missingAnyDiv) {
+      const freshLg = initLightLeague(lgId, raw.season, sanitizedClubs);
+      if (curLg && curLg.season === raw.season) {
+        // 既存ディビジョンはそのまま維持し、不足ディビジョン（例: ENG D4）だけ初期化してキャッチアップ
+        const mergedDivs: LightLeagueState['divisions'] = { ...curLg.divisions };
+        const missingOnlyDivs: LightLeagueState['divisions'] = {};
+        for (const d of reqDivs) {
+          if (!mergedDivs[d] && freshLg.divisions[d]) {
+            mergedDivs[d] = freshLg.divisions[d];
+            missingOnlyDivs[d] = freshLg.divisions[d];
+          }
+        }
+        if (raw.round > 1 && Object.keys(missingOnlyDivs).length > 0) {
+          const dummyNews: GameState['news'] = [];
+          const tempSubset: Partial<Record<LeagueId, LightLeagueState>> = {
+            [lgId]: { leagueId: lgId, season: raw.season, divisions: missingOnlyDivs },
+          };
+          for (let r = 1; r < Math.min(23, raw.round); r++) {
+            simulateLightLeaguesRound({
+              lightLeagues: tempSubset,
+              activeLeagueId,
+              clubs: sanitizedClubs,
+              players: sanitizedPlayers,
+              playerClubId: raw.playerClubId,
+              season: raw.season,
+              round: r,
+              newsOut: dummyNews,
+            });
+          }
+        }
+        lightLeagues[lgId] = { ...curLg, divisions: mergedDivs };
+      } else {
+        lightLeagues[lgId] = freshLg;
+        catchupLightLeagues.push(lgId);
+      }
     }
   }
-  if (missingLight.length > 0 && raw.round > 1) {
+  if (catchupLightLeagues.length > 0 && raw.round > 1) {
     const dummyNews: GameState['news'] = [];
     for (let r = 1; r < Math.min(23, raw.round); r++) {
       const subset: Partial<Record<LeagueId, LightLeagueState>> = {};
-      for (const lgId of missingLight) subset[lgId] = lightLeagues[lgId];
+      for (const lgId of catchupLightLeagues) subset[lgId] = lightLeagues[lgId];
       simulateLightLeaguesRound({
         lightLeagues: subset,
         activeLeagueId,
@@ -413,7 +466,7 @@ export function migrateGameState(raw: GameState): GameState {
 
   return {
     ...raw,
-    version: 4,
+    version: 5,
     activeLeagueId,
     clubs: sanitizedClubs,
     players: sanitizedPlayers,
@@ -514,15 +567,37 @@ function restoreValidActiveMatch(g: GameState): LiveMatchState | null {
   return valid;
 }
 
-const initialSummary = readSavedSummarySync();
+const initialSlotSummaries: SlotSummaries = readSlotSummariesSync();
+const initialActiveSlot: SaveSlotId = loadActiveSlotStorage();
+currentActiveSlot = initialActiveSlot;
+
+function pickPrimarySummary(summaries: SlotSummaries, slot: SaveSlotId): SavedCareerSummary | null {
+  return summaries[slot] ?? summaries[1] ?? summaries[2] ?? null;
+}
+
+async function readSlotRawWithLegacy(slot: SaveSlotId): Promise<{ raw: string | null; fromLegacyLocal: boolean }> {
+  const idbRaw = await loadFromIndexedDb(slot);
+  if (idbRaw) return { raw: idbRaw, fromLegacyLocal: false };
+  if (slot === 1) {
+    try {
+      const legacy = localStorage.getItem(STORAGE_KEY);
+      if (legacy) return { raw: legacy, fromLegacyLocal: true };
+    } catch {
+      // ignore
+    }
+  }
+  return { raw: null, fromLegacyLocal: false };
+}
 
 export const useGameStore = create<StoreState>((set, get) => ({
   game: null,
   activeTab: 'home',
   selectedPlayerId: null,
-  hasSavedGame: Boolean(initialSummary),
+  activeSlot: initialActiveSlot,
+  slotSummaries: initialSlotSummaries,
+  hasSavedGame: Boolean(initialSlotSummaries[1] || initialSlotSummaries[2]),
   hydrating: true,
-  savedSummary: initialSummary,
+  savedSummary: pickPrimarySummary(initialSlotSummaries, initialActiveSlot),
   activeMatch: null,
 
   setActiveTab: (tab) => {
@@ -537,40 +612,72 @@ export const useGameStore = create<StoreState>((set, get) => ({
 
   hydrateFromBackup: async () => {
     try {
-      let raw = await loadFromIndexedDb();
-      let fromLegacy = false;
-      if (!raw) {
-        try {
-          raw = localStorage.getItem(STORAGE_KEY);
-          fromLegacy = Boolean(raw);
-        } catch {
-          raw = null;
+      const summaries: SlotSummaries = { ...readSlotSummariesSync() };
+      const preferredSlot = loadActiveSlotStorage();
+      let loadedPreferred: GameState | null = null;
+      let loadedFallback: { slot: SaveSlotId; game: GameState } | null = null;
+
+      for (const slot of SAVE_SLOTS) {
+        const { raw, fromLegacyLocal } = await readSlotRawWithLegacy(slot);
+        if (!raw) {
+          summaries[slot] = null;
+          continue;
         }
+        const restored = parseAndMigrateRaw(raw);
+        if (!restored) {
+          summaries[slot] = null;
+          continue;
+        }
+        summaries[slot] = extractSummaryFromGame(restored);
+        if (fromLegacyLocal || (restored.version || 0) >= 5) {
+          void saveToIndexedDb(JSON.stringify(restored), slot);
+          if (fromLegacyLocal) clearLegacyLocalSave();
+        }
+        if (slot === preferredSlot) loadedPreferred = restored;
+        else if (!loadedFallback) loadedFallback = { slot, game: restored };
       }
-      const restored = parseAndMigrateRaw(raw);
-      if (!restored) {
-        set({ hydrating: false });
+
+      saveSlotSummariesStorage(summaries);
+      const hasAny = Boolean(summaries[1] || summaries[2]);
+
+      if (!hasAny) {
+        set({
+          slotSummaries: summaries,
+          hasSavedGame: false,
+          savedSummary: null,
+          hydrating: false,
+        });
         return;
       }
-      if (fromLegacy || restored.version === 4) {
-        persistGame(restored);
-        if (fromLegacy) clearLegacyLocalSave();
-      }
-      const summary = extractSummaryFromGame(restored);
-      if (isExplicitTitleFlag()) {
-        set({ hasSavedGame: true, savedSummary: summary, hydrating: false });
+
+      const targetSlot: SaveSlotId = loadedPreferred ? preferredSlot : (loadedFallback?.slot ?? preferredSlot);
+      const restoredGame = loadedPreferred ?? loadedFallback?.game ?? null;
+      currentActiveSlot = targetSlot;
+      saveActiveSlotStorage(targetSlot);
+
+      if (isExplicitTitleFlag() || !restoredGame) {
+        set({
+          activeSlot: targetSlot,
+          slotSummaries: summaries,
+          hasSavedGame: hasAny,
+          savedSummary: pickPrimarySummary(summaries, targetSlot),
+          hydrating: false,
+        });
         return;
       }
+
       const savedTabRaw = loadActiveTabStorage();
       const activeTab: NavTab =
         savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
-      const activeMatch = restoreValidActiveMatch(restored);
+      const activeMatch = restoreValidActiveMatch(restoredGame);
       set({
-        game: restored,
+        game: restoredGame,
         activeTab,
         selectedPlayerId: null,
-        hasSavedGame: true,
-        savedSummary: summary,
+        activeSlot: targetSlot,
+        slotSummaries: summaries,
+        hasSavedGame: hasAny,
+        savedSummary: pickPrimarySummary(summaries, targetSlot),
         activeMatch,
         hydrating: false,
       });
@@ -579,37 +686,41 @@ export const useGameStore = create<StoreState>((set, get) => ({
     }
   },
 
-  startNewCareer: (clubId, customClub) => {
+  startNewCareer: (clubId, customClub, slot) => {
+    const curSummaries = get().slotSummaries;
+    const targetSlot: SaveSlotId = slot ?? (!curSummaries[1] ? 1 : !curSummaries[2] ? 2 : get().activeSlot);
+    currentActiveSlot = targetSlot;
+    saveActiveSlotStorage(targetSlot);
     setExplicitTitleFlag(false);
     saveActiveTabStorage('home');
     saveActiveMatchStorage(null);
-    clearLegacyLocalSave();
+    if (targetSlot === 1) clearLegacyLocalSave();
     const g = createNewGame(clubId, customClub);
-    persistGame(g);
+    const nextSummaries = persistGame(g, targetSlot);
     set({
       game: g,
       activeTab: 'home',
       selectedPlayerId: null,
-      hasSavedGame: true,
+      activeSlot: targetSlot,
+      slotSummaries: nextSummaries,
+      hasSavedGame: Boolean(nextSummaries[1] || nextSummaries[2]),
       hydrating: false,
-      savedSummary: extractSummaryFromGame(g),
+      savedSummary: pickPrimarySummary(nextSummaries, targetSlot),
       activeMatch: null,
     });
   },
 
-  loadSavedCareer: async () => {
+  loadSavedCareer: async (slot) => {
     try {
-      let raw = await loadFromIndexedDb();
-      let fromLegacy = false;
-      if (!raw) {
-        raw = localStorage.getItem(STORAGE_KEY);
-        fromLegacy = Boolean(raw);
-      }
+      const targetSlot: SaveSlotId = slot ?? get().activeSlot;
+      const { raw, fromLegacyLocal } = await readSlotRawWithLegacy(targetSlot);
       const migrated = parseAndMigrateRaw(raw);
       if (!migrated) return false;
+      currentActiveSlot = targetSlot;
+      saveActiveSlotStorage(targetSlot);
       setExplicitTitleFlag(false);
-      persistGame(migrated);
-      if (fromLegacy) clearLegacyLocalSave();
+      const nextSummaries = persistGame(migrated, targetSlot);
+      if (fromLegacyLocal) clearLegacyLocalSave();
       const activeMatch = restoreValidActiveMatch(migrated);
       const savedTabRaw = loadActiveTabStorage();
       const activeTab: NavTab =
@@ -618,9 +729,11 @@ export const useGameStore = create<StoreState>((set, get) => ({
         game: migrated,
         activeTab,
         selectedPlayerId: null,
-        hasSavedGame: true,
+        activeSlot: targetSlot,
+        slotSummaries: nextSummaries,
+        hasSavedGame: Boolean(nextSummaries[1] || nextSummaries[2]),
         hydrating: false,
-        savedSummary: extractSummaryFromGame(migrated),
+        savedSummary: pickPrimarySummary(nextSummaries, targetSlot),
         activeMatch,
       });
       return true;
@@ -629,24 +742,48 @@ export const useGameStore = create<StoreState>((set, get) => ({
     }
   },
 
-  importSaveJson: (jsonText) => {
+  deleteSaveSlot: async (slot) => {
+    await deleteFromIndexedDb(slot);
+    if (slot === 1) clearLegacyLocalSave();
+    const nextSummaries = saveSlotSummaryStorage(slot, null);
+    const otherSlot: SaveSlotId = slot === 1 ? 2 : 1;
+    const nextActive: SaveSlotId =
+      get().activeSlot === slot ? (nextSummaries[otherSlot] ? otherSlot : 1) : get().activeSlot;
+    currentActiveSlot = nextActive;
+    saveActiveSlotStorage(nextActive);
+    if (get().activeSlot === slot) saveActiveMatchStorage(null);
+    set({
+      activeSlot: nextActive,
+      slotSummaries: nextSummaries,
+      hasSavedGame: Boolean(nextSummaries[1] || nextSummaries[2]),
+      savedSummary: pickPrimarySummary(nextSummaries, nextActive),
+    });
+  },
+
+  importSaveJson: (jsonText, slot) => {
     try {
       const migrated = parseAndMigrateRaw(jsonText);
       if (!migrated) {
         return { ok: false, error: '有効なセーブデータJSONではありません。' };
       }
+      const curSummaries = get().slotSummaries;
+      const targetSlot: SaveSlotId = slot ?? (!curSummaries[1] ? 1 : !curSummaries[2] ? 2 : get().activeSlot);
+      currentActiveSlot = targetSlot;
+      saveActiveSlotStorage(targetSlot);
       setExplicitTitleFlag(false);
       saveActiveTabStorage('home');
       saveActiveMatchStorage(null);
-      clearLegacyLocalSave();
-      persistGame(migrated);
+      if (targetSlot === 1) clearLegacyLocalSave();
+      const nextSummaries = persistGame(migrated, targetSlot);
       set({
         game: migrated,
         activeTab: 'home',
         selectedPlayerId: null,
-        hasSavedGame: true,
+        activeSlot: targetSlot,
+        slotSummaries: nextSummaries,
+        hasSavedGame: Boolean(nextSummaries[1] || nextSummaries[2]),
         hydrating: false,
-        savedSummary: extractSummaryFromGame(migrated),
+        savedSummary: pickPrimarySummary(nextSummaries, targetSlot),
         activeMatch: null,
       });
       return { ok: true };
@@ -662,15 +799,17 @@ export const useGameStore = create<StoreState>((set, get) => ({
 
   returnToTitle: () => {
     const cur = get().game;
-    if (cur) persistGame(cur);
+    const slot = get().activeSlot;
+    const nextSummaries = cur ? persistGame(cur, slot) : readSlotSummariesSync();
     const curMatch = get().activeMatch;
     if (curMatch) saveActiveMatchStorage(curMatch);
     setExplicitTitleFlag(true);
     set({
       game: null,
       selectedPlayerId: null,
-      hasSavedGame: Boolean(cur) || Boolean(readSavedSummarySync()),
-      savedSummary: cur ? extractSummaryFromGame(cur) : readSavedSummarySync(),
+      slotSummaries: nextSummaries,
+      hasSavedGame: Boolean(nextSummaries[1] || nextSummaries[2]),
+      savedSummary: pickPrimarySummary(nextSummaries, slot),
     });
   },
 

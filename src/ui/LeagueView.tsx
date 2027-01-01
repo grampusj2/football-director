@@ -113,10 +113,11 @@ export const LeagueView: React.FC = () => {
     d1: game.archives.filter((a) => a.d1ChampionId === myClubId).length,
     d2: game.archives.filter((a) => a.d2ChampionId === myClubId).length,
     d3: game.archives.filter((a) => a.d3ChampionId === myClubId).length,
+    d4: game.archives.filter((a) => a.d4ChampionId === myClubId).length,
     cup: game.archives.filter((a) => a.cupChampionId === myClubId).length,
     intl: game.archives.filter((a) => a.intlChampionId === myClubId).length,
   };
-  const totalTitles = myTitles.d1 + myTitles.d2 + myTitles.d3 + myTitles.cup + myTitles.intl;
+  const totalTitles = myTitles.d1 + myTitles.d2 + myTitles.d3 + myTitles.d4 + myTitles.cup + myTitles.intl;
   const activeCupClubCount = activeLg.divisions.length * 12;
 
   return (
@@ -191,6 +192,7 @@ export const LeagueView: React.FC = () => {
         const topAssisters = [...divPlayers].sort((a, b) => b.seasonAssists - a.seasonAssists || b.seasonGoals - a.seasonGoals).slice(0, 8);
         const hasD2 = viewLg.divisions.includes('D2');
         const hasD3 = viewLg.divisions.includes('D3');
+        const hasD4 = viewLg.divisions.includes('D4');
 
         return (
           <>
@@ -302,6 +304,14 @@ export const LeagueView: React.FC = () => {
                           : hasD3 && rank >= 11
                           ? 'border-l-4 border-l-rose-500'
                           : 'border-l-4 border-l-transparent'
+                        : safeViewDiv === 'D3'
+                        ? rank <= 2
+                          ? 'border-l-4 border-l-emerald-400'
+                          : rank === 3 || (hasD4 && rank === 10)
+                          ? 'border-l-4 border-l-amber-400'
+                          : hasD4 && rank >= 11
+                          ? 'border-l-4 border-l-rose-500'
+                          : 'border-l-4 border-l-transparent'
                         : rank <= 2
                         ? 'border-l-4 border-l-emerald-400'
                         : rank === 3
@@ -339,7 +349,11 @@ export const LeagueView: React.FC = () => {
                   ? hasD3
                     ? '緑：D1自動昇格（1〜2位） ／ 黄：入替戦（3位昇格PO・10位残留PO） ／ 赤：D3自動降格（11〜12位）'
                     : '緑：D1自動昇格（1〜2位） ／ 黄：D1昇格プレーオフ（3位）'
-                  : '緑：D2自動昇格（1〜2位） ／ 黄：D2昇格プレーオフ（3位）'}
+                  : safeViewDiv === 'D3'
+                  ? hasD4
+                    ? '緑：D2自動昇格（1〜2位） ／ 黄：入替戦（3位昇格PO・10位残留PO） ／ 赤：D4自動降格（11〜12位）'
+                    : '緑：D2自動昇格（1〜2位） ／ 黄：D2昇格プレーオフ（3位）'
+                  : '緑：D3自動昇格（1〜2位） ／ 黄：D3昇格プレーオフ（3位）'}
               </div>
             </div>
 
@@ -405,7 +419,9 @@ export const LeagueView: React.FC = () => {
                     {activeLg.cupName}（{activeLg.name}・全{activeCupClubCount}クラブ・一発勝負トーナメント）
                   </h3>
                   <p className="text-slate-400 mt-0.5">
-                    {activeCupClubCount === 36
+                    {activeCupClubCount >= 48
+                      ? '1回戦は3部・4部・2部下位の32クラブが激突し、2回戦から1部全12＋2部上位4の16シードが合流。格下ホーム＆延長・PK決着。'
+                      : activeCupClubCount === 36
                       ? '1回戦は3部の8クラブが激突し、2回戦から全32クラブが参戦。格下ホーム＆延長・PK決着。'
                       : activeCupClubCount === 24
                       ? '1回戦は16クラブが戦い、2回戦から上位8シードが合流。格下ホーム＆延長・PK決着。'
@@ -674,6 +690,7 @@ export const LeagueView: React.FC = () => {
               <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-amber-300">D1 {myTitles.d1}</span>
               <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-emerald-300">D2 {myTitles.d2}</span>
               <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-sky-300">D3 {myTitles.d3}</span>
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-violet-300">D4 {myTitles.d4}</span>
               <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-amber-200">国内杯 {myTitles.cup}</span>
               <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-indigo-300">欧州杯 {myTitles.intl}</span>
             </div>
@@ -693,6 +710,9 @@ export const LeagueView: React.FC = () => {
                   )}
                   {a.d3ChampionName && (
                     <span className="font-sans">D3: <b className="text-sky-300">{a.d3ChampionName}</b></span>
+                  )}
+                  {a.d4ChampionName && (
+                    <span className="font-sans">D4: <b className="text-violet-300">{a.d4ChampionName}</b></span>
                   )}
                   {a.cupChampionName && (
                     <span className="font-sans">{aLg.cupName}: <b className="text-amber-200">{a.cupChampionName}</b></span>
