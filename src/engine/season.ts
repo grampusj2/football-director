@@ -40,6 +40,9 @@ import {
   processLoanedOutPlayersWeekly,
 } from './transfer';
 import {
+  applyDivisionStandingsReputation,
+  applyPromotionReputation,
+  applyTournamentReputationBonuses,
   generateManagerOffers,
   groupPlayersByClub,
   initLightLeague,
@@ -1029,16 +1032,37 @@ export function startNextSeason(
     lightLeagues: prevState.lightLeagues,
   });
 
-  // 3. 監督名声・経歴更新
+  // 3. タイトル集計・クラブ名声の順位＆大会ボーナス適用・監督経歴記録
+  const myClub = clubs[prevState.playerClubId];
+  const myClubRepBefore = myClub.reputation ?? 60;
   const titlesWon: string[] = [];
   if (myRank === 1) titlesWon.push(`${oldLeagueCfg.divisionLabels[myDomDivBefore] ?? myDomDivBefore}優勝`);
   if (prevState.cupState?.championId === prevState.playerClubId) titlesWon.push(`${prevState.cupState.name}優勝`);
   if (prevState.intlState?.championId === prevState.playerClubId) titlesWon.push('チャンピオンズカップ優勝');
 
-  const repDelta =
-    titlesWon.length * 4 +
-    (myRank === 1 ? 3 : myRank <= 3 ? 2 : myRank <= 6 ? 1 : myRank >= 11 ? -2 : 0);
-  const nextManagerRep = clamp((prevState.managerReputation ?? 50) + repDelta, 30, 99);
+  const d1RepDeltas = applyDivisionStandingsReputation(d1Table, 'D1', clubs);
+  const d2RepDeltas = applyDivisionStandingsReputation(d2Table, 'D2', clubs);
+  const d3RepDeltas = applyDivisionStandingsReputation(d3Table, 'D3', clubs);
+  const d4RepDeltas = applyDivisionStandingsReputation(d4Table, 'D4', clubs);
+  const myRankRepDelta =
+    myDomDivBefore === 'D1'
+      ? (d1RepDeltas[prevState.playerClubId] ?? 0)
+      : myDomDivBefore === 'D2'
+      ? (d2RepDeltas[prevState.playerClubId] ?? 0)
+      : myDomDivBefore === 'D3'
+      ? (d3RepDeltas[prevState.playerClubId] ?? 0)
+      : (d4RepDeltas[prevState.playerClubId] ?? 0);
+
+  const { cupDeltas, intlDeltas } = applyTournamentReputationBonuses({
+    clubs,
+    fixtures: prevState.fixtures,
+    season,
+    cupState: prevState.cupState,
+    intlState: prevState.intlState,
+  });
+  const myCupRep = cupDeltas[prevState.playerClubId];
+  const myIntlRep = intlDeltas[prevState.playerClubId];
+
   const managerHistory: ManagerHistoryEntry[] = [
     {
       season,
@@ -1053,7 +1077,6 @@ export function startNextSeason(
   ].slice(0, 40);
 
   // 4. 年次決算（自クラブ：レンタル放出中は免除、レンタル加入中は負担）
-  const myClub = clubs[prevState.playerClubId];
   const tvAndPrize =
     myClub.division === 'D1'
       ? Math.round((85 + (13 - myRank) * 4.5) * 10) / 10
@@ -1069,7 +1092,6 @@ export function startNextSeason(
     (myClub.facilities.trainingLv + myClub.facilities.youthLv + myClub.facilities.scoutLv + myClub.facilities.stadiumLv) * 1.2;
   const netProfit = Math.round((tvAndPrize - totalWages * 0.55 - facUpkeep) * 10) / 10;
   myClub.budgetEurM = Math.max(4, Math.round((myClub.budgetEurM + netProfit) * 10) / 10);
-  if (titlesWon.length > 0) myClub.reputation = clamp((myClub.reputation ?? 60) + titlesWon.length * 2, 30, 99);
 
   // 5. 選択国の昇降格＆プレーオフ実試合
   const d1ToD2: string[] = [];
@@ -1235,42 +1257,99 @@ export function startNextSeason(
     }
   }
 
+  let myPromoRepDelta = 0;
+  let myPromoLabel = '';
+  let myPromoted = false;
+  let myRelegated = false;
+
   for (const id of d1ToD2) {
     clubs[id].division = 'D2';
     clubs[id].budgetEurM = Math.max(8, Math.round(clubs[id].budgetEurM * 0.55 * 10) / 10);
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.8) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 70) - 2, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 1.1) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D1', 'D2');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D2降格';
+      myRelegated = true;
+    }
   }
   for (const id of d2ToD1) {
     clubs[id].division = 'D1';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 65) * 10) / 10;
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.8) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 62) + 3, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 1.2) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D2', 'D1');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D1昇格';
+      myPromoted = true;
+    }
   }
   for (const id of d2ToD3) {
     clubs[id].division = 'D3';
     clubs[id].budgetEurM = Math.max(6, Math.round(clubs[id].budgetEurM * 0.65 * 10) / 10);
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.8) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 55) - 2, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 1.0) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D2', 'D3');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D3降格';
+      myRelegated = true;
+    }
   }
   for (const id of d3ToD2) {
     clubs[id].division = 'D2';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 14) * 10) / 10;
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.8) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 48) + 2, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 1.1) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D3', 'D2');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D2昇格';
+      myPromoted = true;
+    }
   }
   for (const id of d3ToD4) {
     clubs[id].division = 'D4';
     clubs[id].budgetEurM = Math.max(4, Math.round(clubs[id].budgetEurM * 0.72 * 10) / 10);
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.7) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 44) - 2, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.9) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D3', 'D4');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D4降格';
+      myRelegated = true;
+    }
   }
   for (const id of d4ToD3) {
     clubs[id].division = 'D3';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 7) * 10) / 10;
-    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.7) * 10) / 10, 53, 86);
-    clubs[id].reputation = clamp((clubs[id].reputation ?? 38) + 2, 30, 99);
+    clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 1.0) * 10) / 10, 53, 86);
+    const d = applyPromotionReputation(clubs[id], 'D4', 'D3');
+    if (id === prevState.playerClubId) {
+      myPromoRepDelta = d;
+      myPromoLabel = 'D3昇格';
+      myPromoted = true;
+    }
   }
+
+  // 自クラブの基準OVRを実スカッド上位15名の平均へ緩やかに同期（昇格後の役割判定を適正化）
+  const myActiveTop15 = Object.values(players)
+    .filter((p) => p.clubId === myClub.id && !p.isAcademy && !p.isLoanedOut)
+    .sort((a, b) => b.ovr - a.ovr)
+    .slice(0, 15);
+  if (myActiveTop15.length >= 11) {
+    const squadAvg = myActiveTop15.reduce((s, p) => s + p.ovr, 0) / myActiveTop15.length;
+    myClub.baseOvr = clamp(Math.round((myClub.baseOvr * 0.5 + squadAvg * 0.5) * 10) / 10, 53, 86);
+  }
+
+  // 監督評価更新（順位・昇降格・国内カップ・チャンピオンズ杯成績を反映）
+  const mgrRankDelta =
+    myRank === 1 ? 5 : myRank === 2 ? 3 : myRank === 3 ? 2 : myRank <= 5 ? 1 : myRank >= 11 ? -3 : myRank >= 9 ? -1 : 0;
+  const mgrPromoDelta = myPromoted ? 3 : myRelegated ? -4 : 0;
+  const mgrCupDelta = myCupRep ? Math.max(1, Math.round(myCupRep.delta * 0.8)) : 0;
+  const mgrIntlDelta = myIntlRep ? Math.max(1, Math.round(myIntlRep.delta * 0.9)) : 0;
+  const nextManagerRep = clamp(
+    (prevState.managerReputation ?? 50) + mgrRankDelta + mgrPromoDelta + mgrCupDelta + mgrIntlDelta,
+    30,
+    99
+  );
 
   for (const c of Object.values(clubs)) {
     if (c.id === prevState.playerClubId || c.leagueId !== oldLeagueId) continue;
@@ -1317,6 +1396,29 @@ export function startNextSeason(
     topScorerName: topScorer ? topScorer.name : '-',
     topScorerGoals: topScorer ? topScorer.seasonGoals : 0,
   };
+
+  const myClubRepAfter = myClub.reputation;
+  const myClubRepTotal = myClubRepAfter - myClubRepBefore;
+  const divLabelBefore = oldLeagueCfg.divisionLabels[myDomDivBefore] ?? myDomDivBefore;
+  const repParts: string[] = [
+    `${divLabelBefore} ${myRank}位 (${myRankRepDelta > 0 ? `+${myRankRepDelta}` : myRankRepDelta === 0 ? '±0' : `${myRankRepDelta}`})`,
+  ];
+  if (myPromoLabel && myPromoRepDelta !== 0) {
+    repParts.push(`${myPromoLabel} (${myPromoRepDelta > 0 ? `+${myPromoRepDelta}` : `${myPromoRepDelta}`})`);
+  }
+  if (myCupRep) repParts.push(`${myCupRep.label} (+${myCupRep.delta})`);
+  if (myIntlRep) repParts.push(`${myIntlRep.label} (+${myIntlRep.delta})`);
+  newsOut.push({
+    id: nextId('news'),
+    season: nextSeason,
+    round: 1,
+    category: 'season',
+    title:
+      myClubRepTotal === 0
+        ? `クラブ名声維持：${myClubRepAfter}（変動なし）`
+        : `クラブ名声変動：${myClubRepBefore} → ${myClubRepAfter}（${myClubRepTotal > 0 ? `+${myClubRepTotal}` : myClubRepTotal}）`,
+    detail: `内訳：${repParts.join(' / ')}。移籍市場での関心度・獲得交渉力に反映されます。`,
+  });
 
   newsOut.push({
     id: nextId('news'),

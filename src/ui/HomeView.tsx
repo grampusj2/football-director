@@ -163,18 +163,21 @@ export const HomeView: React.FC = () => {
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between">
           <div>
-            <div className="text-slate-400">強化予算 / 監督評価</div>
-            <div className="text-xl font-black font-mono text-sky-400 mt-0.5">
-              {formatMoney(myClub.budgetEurM)}
-              <span className="text-xs font-semibold text-amber-300 ml-2">名声 {game.managerReputation ?? 50}</span>
+            <div className="text-slate-400">強化予算 / クラブ名声</div>
+            <div className="text-xl font-black font-mono text-sky-400 mt-0.5 flex flex-wrap items-baseline gap-x-2">
+              <span>{formatMoney(myClub.budgetEurM)}</span>
+              <span className="text-xs font-bold text-amber-300">クラブ名声 {myClub.reputation}</span>
             </div>
           </div>
-          <button
-            onClick={handleDownloadJson}
-            className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 mt-1 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> セーブJSON書出
-          </button>
+          <div className="flex items-center justify-between gap-2 mt-1">
+            <span className="text-[11px] font-mono text-slate-400">監督評価 {game.managerReputation ?? 50}</span>
+            <button
+              onClick={handleDownloadJson}
+              className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> JSON書出
+            </button>
+          </div>
         </div>
       </div>
 

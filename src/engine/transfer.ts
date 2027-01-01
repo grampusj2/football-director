@@ -314,11 +314,14 @@ export function getPlayerTransferInterest(
   note: string;
 } {
   const repDiff = getClubPrestigeScore(buyerClub) - getClubPrestigeScore(sellerClub);
+  const divStep = DIVISION_TIER[buyerClub.division] - DIVISION_TIER[sellerClub.division];
   const isSymbol = player.skills.includes('クラブの象徴');
   const ageBonus = player.age <= 22 ? 8 : player.age >= 30 ? 10 : 0;
   const benchBonus = player.seasonApps === 0 ? 4 : player.seasonApps <= 3 ? 6 : 0;
   const sameDiv = sellerClub.leagueId === buyerClub.leagueId && sellerClub.division === buyerClub.division;
-  const base = 58 + repDiff * 1.45 + ageBonus + benchBonus - (isSymbol ? 22 : 0) + (sameDiv ? 4 : 0);
+  const divBonus =
+    divStep > 0 ? Math.min(12, divStep * 6) : divStep < 0 ? Math.max(-18, divStep * 6) : sameDiv ? 4 : 0;
+  const base = 56 + repDiff * 1.2 + divBonus + ageBonus + benchBonus - (isSymbol ? 22 : 0);
   const score = clamp(Math.round(base), 5, 99);
 
   const desiredRole: SquadRole =

@@ -648,6 +648,16 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
         ovrSnap.ITA_D1 = meanOvr('ITA', 'D1');
         ovrSnap.FRA_D1 = meanOvr('FRA', 'D1');
         ovrSnap.EUR_D1 = meanOvr('EUR', 'D1');
+        const meanRep = (lgId: string, div: string) => {
+          const cs = Object.values(g.clubs).filter((c) => c.leagueId === lgId && c.division === div);
+          return cs.reduce((a, c) => a + (c.reputation ?? 60), 0) / Math.max(1, cs.length);
+        };
+        ovrSnap.REP_ENG_D1 = meanRep('ENG', 'D1');
+        ovrSnap.REP_ENG_D2 = meanRep('ENG', 'D2');
+        ovrSnap.REP_ENG_D3 = meanRep('ENG', 'D3');
+        ovrSnap.REP_ENG_D4 = meanRep('ENG', 'D4');
+        ovrSnap.REP_ESP_D1 = meanRep('ESP', 'D1');
+        ovrSnap.REP_EUR_D1 = meanRep('EUR', 'D1');
         lastGold = allP.filter((p) => countPlusSkills(p.skills) > 0).length;
       }
 
@@ -659,6 +669,7 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     console.info(
       `[30S-v5] time=${elapsedMs}ms json=${lastJsonKB.toFixed(1)}KB ` +
         `ENG=${ovrSnap.ENG_D1.toFixed(2)}/${ovrSnap.ENG_D2.toFixed(2)}/${ovrSnap.ENG_D3.toFixed(2)}/${ovrSnap.ENG_D4.toFixed(2)} ` +
+        `REP=${ovrSnap.REP_ENG_D1.toFixed(1)}/${ovrSnap.REP_ENG_D2.toFixed(1)}/${ovrSnap.REP_ENG_D3.toFixed(1)}/${ovrSnap.REP_ENG_D4.toFixed(1)} ` +
         `ESP=${ovrSnap.ESP_D1.toFixed(2)} GER=${ovrSnap.GER_D1.toFixed(2)} ITA=${ovrSnap.ITA_D1.toFixed(2)} ` +
         `FRA=${ovrSnap.FRA_D1.toFixed(2)} EUR=${ovrSnap.EUR_D1.toFixed(2)} ` +
         `gold=${lastGold} goals=${avgGoalsLate.toFixed(2)} tlog=${g.transferLog.length}`
@@ -673,6 +684,22 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(ovrSnap.ENG_D3).toBeLessThanOrEqual(69);
     expect(ovrSnap.ENG_D4).toBeGreaterThanOrEqual(51);
     expect(ovrSnap.ENG_D4).toBeLessThanOrEqual(63);
+    // 30シーズン経過後も名声の階層秩序（D1 > D2 > D3 > D4）と適正レンジを維持
+    expect(ovrSnap.REP_ENG_D1).toBeGreaterThanOrEqual(72);
+    expect(ovrSnap.REP_ENG_D1).toBeLessThanOrEqual(92);
+    expect(ovrSnap.REP_ENG_D2).toBeGreaterThanOrEqual(56);
+    expect(ovrSnap.REP_ENG_D2).toBeLessThanOrEqual(74);
+    expect(ovrSnap.REP_ENG_D3).toBeGreaterThanOrEqual(44);
+    expect(ovrSnap.REP_ENG_D3).toBeLessThanOrEqual(62);
+    expect(ovrSnap.REP_ENG_D4).toBeGreaterThanOrEqual(34);
+    expect(ovrSnap.REP_ENG_D4).toBeLessThanOrEqual(52);
+    expect(ovrSnap.REP_ENG_D1).toBeGreaterThan(ovrSnap.REP_ENG_D2 + 5);
+    expect(ovrSnap.REP_ENG_D2).toBeGreaterThan(ovrSnap.REP_ENG_D3 + 5);
+    expect(ovrSnap.REP_ENG_D3).toBeGreaterThan(ovrSnap.REP_ENG_D4 + 4);
+    expect(ovrSnap.REP_ESP_D1).toBeGreaterThanOrEqual(70);
+    expect(ovrSnap.REP_ESP_D1).toBeLessThanOrEqual(92);
+    expect(ovrSnap.REP_EUR_D1).toBeGreaterThanOrEqual(65);
+    expect(ovrSnap.REP_EUR_D1).toBeLessThanOrEqual(88);
     for (const k of ['ESP_D1', 'GER_D1', 'ITA_D1', 'FRA_D1', 'EUR_D1']) {
       expect(ovrSnap[k]).toBeGreaterThanOrEqual(71);
       expect(ovrSnap[k]).toBeLessThanOrEqual(85);
@@ -1212,5 +1239,111 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: origLS });
     }
   });
+
+  it('順位・昇降格・大会成績でクラブ名声がしっかり増減し、昇格クラブが移籍市場で選手を獲得できる', async () => {
+    const {
+      applyDivisionStandingsReputation,
+      applyPromotionReputation,
+      applyTournamentReputationBonuses,
+      calcLeagueRankReputationDelta,
+    } = await import('../worldSim');
+    const { evaluatePersonalTerms, getPlayerTransferInterest } = await import('../transfer');
+    const { autoSimulateRounds } = await import('../season');
+
+    const g = createNewGame('stkp'); // ENG D4 クラブ
+    const stkp = structuredClone(g.clubs['stkp']);
+    const startRep = stkp.reputation;
+    expect(startRep).toBeLessThanOrEqual(45);
+
+    // 1. 順位による増減（1位〜4位は明確に上昇、10位〜12位は明確に低下）
+    const d1Sample = structuredClone(g.clubs['emkg']);
+    d1Sample.reputation = 78;
+    expect(calcLeagueRankReputationDelta(d1Sample, 'D1', 1, 12)).toBeGreaterThanOrEqual(5);
+    expect(calcLeagueRankReputationDelta(d1Sample, 'D1', 2, 12)).toBeGreaterThanOrEqual(3);
+    expect(calcLeagueRankReputationDelta(d1Sample, 'D1', 4, 12)).toBeGreaterThanOrEqual(2);
+    expect(calcLeagueRankReputationDelta(d1Sample, 'D1', 10, 12)).toBeLessThanOrEqual(-2);
+    expect(calcLeagueRankReputationDelta(d1Sample, 'D1', 12, 12)).toBeLessThanOrEqual(-4);
+
+    // 2. D4→D3→D2→D1 の3連続優勝＆昇格で名声がD1中堅レベル（71以上）まで伸びること
+    const climb = structuredClone(stkp);
+    climb.reputation = 38;
+    climb.reputation = Math.min(99, climb.reputation + calcLeagueRankReputationDelta(climb, 'D4', 1, 12));
+    applyPromotionReputation(climb, 'D4', 'D3');
+    climb.division = 'D3';
+    expect(climb.reputation).toBeGreaterThanOrEqual(44);
+
+    climb.reputation = Math.min(99, climb.reputation + calcLeagueRankReputationDelta(climb, 'D3', 1, 12));
+    applyPromotionReputation(climb, 'D3', 'D2');
+    climb.division = 'D2';
+    expect(climb.reputation).toBeGreaterThanOrEqual(56);
+
+    climb.reputation = Math.min(99, climb.reputation + calcLeagueRankReputationDelta(climb, 'D2', 1, 12));
+    applyPromotionReputation(climb, 'D2', 'D1');
+    climb.division = 'D1';
+    expect(climb.reputation).toBeGreaterThanOrEqual(71);
+
+    // 3. 昇格後のD1クラブなら同格D1・下位D2の選手と個人交渉で合意できること
+    const d1MidClub = Object.values(g.clubs).find((c) => c.leagueId === 'ENG' && c.division === 'D1' && c.reputation <= 82)!;
+    const d1Target = Object.values(g.players).find(
+      (p) => p.clubId === d1MidClub.id && !p.isAcademy && !p.skills.includes('クラブの象徴')
+    )!;
+    const interest = getPlayerTransferInterest(d1Target, d1MidClub, climb);
+    expect(interest.score).toBeGreaterThanOrEqual(45);
+    const terms = evaluatePersonalTerms({
+      player: d1Target,
+      sellerClub: d1MidClub,
+      buyerClub: climb,
+      wageTier: 'high',
+      squadRole: 'key',
+    });
+    expect(terms.accepted).toBe(true);
+
+    // 4. 降格で名声がしっかり下がること
+    const relegated = structuredClone(d1Sample);
+    relegated.reputation = 80;
+    const relDrop = applyPromotionReputation(relegated, 'D1', 'D2');
+    expect(relDrop).toBeLessThanOrEqual(-5);
+
+    // 5. カップ優勝・チャンピオンズ杯優勝ボーナスが正しく付与されること
+    const cupTestClubs = structuredClone(g.clubs);
+    const emBefore = cupTestClubs['emkg'].reputation;
+    const { cupDeltas, intlDeltas } = applyTournamentReputationBonuses({
+      clubs: cupTestClubs,
+      fixtures: [],
+      season: 1,
+      cupState: { ...g.cupState, championId: 'emkg', runnerUpId: 'stkp' },
+      intlState: { ...g.intlState, championId: 'emkg' },
+    });
+    expect(cupDeltas['emkg']?.delta).toBeGreaterThanOrEqual(4);
+    expect(cupDeltas['stkp']?.delta).toBeGreaterThanOrEqual(3);
+    expect(intlDeltas['emkg']?.delta).toBeGreaterThanOrEqual(5);
+    expect(cupTestClubs['emkg'].reputation).toBeGreaterThan(emBefore);
+
+    // 6. 順位表一括適用と実シーズン終了時のクラブ名声変動ニュース生成
+    const dummyRows = Object.values(g.clubs)
+      .filter((c) => c.leagueId === 'ENG' && c.division === 'D1')
+      .map((c) => ({
+        clubId: c.id,
+        clubName: c.name,
+        color: c.color,
+        played: 22,
+        won: 10,
+        drawn: 5,
+        lost: 7,
+        gf: 30,
+        ga: 25,
+        gd: 5,
+        points: 35,
+      }));
+    const standClubs = structuredClone(g.clubs);
+    const stDeltas = applyDivisionStandingsReputation(dummyRows, 'D1', standClubs);
+    expect(stDeltas[dummyRows[0].clubId]).toBeGreaterThan(0);
+    expect(stDeltas[dummyRows[11].clubId]).toBeLessThan(0);
+
+    const endS1 = autoSimulateRounds(g, 45);
+    const nextS2 = startNextSeason(endS1, []);
+    expect(nextS2.news.some((n) => n.title.includes('クラブ名声'))).toBe(true);
+  }, 60000);
 });
+
 
