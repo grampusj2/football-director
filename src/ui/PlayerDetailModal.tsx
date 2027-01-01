@@ -31,6 +31,10 @@ export const PlayerDetailModal: React.FC = () => {
     scoutMarketCandidate,
     scoutClubPlayer,
   } = useGameStore();
+  const [modalErr, setModalErr] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setModalErr(null);
+  }, [selectedPlayerId]);
   if (!game || !selectedPlayerId) return null;
   const academyPlayer = game.academyPlayers.find((ap) => ap.id === selectedPlayerId);
   const marketItem = game.transferMarket.find((mc) => mc.player.id === selectedPlayerId);
@@ -103,7 +107,7 @@ export const PlayerDetailModal: React.FC = () => {
               )}
               {isRivalPlayer && rivalClub && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
-                  {rivalClub.name}（{rivalClub.division}・調査Lv.{scoutLv}/3）
+                  {rivalClub.name}（{rivalClub.division === 'INTL' ? rivalClub.country ?? '海外強豪' : rivalClub.division}・調査Lv.{scoutLv}/3）
                 </span>
               )}
               {p.isHomegrown && (
@@ -140,6 +144,12 @@ export const PlayerDetailModal: React.FC = () => {
           </div>
         </div>
 
+        {modalErr && (
+          <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 font-semibold">
+            {modalErr}
+          </div>
+        )}
+
         {/* 移籍市場・他クラブ選手の調査アクションバー */}
         {(isMarketPlayer || isRivalPlayer) && (
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
@@ -167,8 +177,9 @@ export const PlayerDetailModal: React.FC = () => {
             {canScoutMore && (
               <button
                 onClick={() => {
-                  if (isMarketPlayer) scoutMarketCandidate(marketItem!.id);
-                  else scoutClubPlayer(p.id);
+                  const res = isMarketPlayer ? scoutMarketCandidate(marketItem!.id) : scoutClubPlayer(p.id);
+                  if (!res.ok) setModalErr(res.error || '調査できませんでした。');
+                  else setModalErr(null);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
               >
@@ -228,7 +239,12 @@ export const PlayerDetailModal: React.FC = () => {
             {isAcademyPlayer && (
               <button
                 onClick={() => {
-                  promoteAcademyPlayer(p.id);
+                  const res = promoteAcademyPlayer(p.id);
+                  if (!res.ok) {
+                    setModalErr(res.error || 'トップチームへ昇格できませんでした。');
+                    return;
+                  }
+                  setModalErr(null);
                   setSelectedPlayerId(null);
                 }}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"

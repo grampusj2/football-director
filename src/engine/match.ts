@@ -1,4 +1,5 @@
 // 試合シミュレーションエンジン（10,000試合EPL統計キャリブレーション済み＋連続2Dプレー演出）
+import { getFixtureStageLabel } from './competitions';
 import { FORMATION_COORDS, FORMATIONS, MATCH_PARAMS } from './constants';
 import { autoPickLineup, clamp, getAptitudeMultiplier, pick } from './generator';
 import { buildHighlightClip, type HighlightPattern } from './highlight';
@@ -12,6 +13,7 @@ import type {
   LiveMentality,
   MatchEventType,
   MatchPlayerState,
+  PenaltyKickRecord,
   Player,
   Position,
   PressIntensity,
@@ -26,8 +28,12 @@ function softCap(v: number, knee = 5.5, max = 9.0): number {
   return v <= knee ? v : Math.min(max, knee + (v - knee) * 0.45);
 }
 
-export function formatMatchMinute(minute: number): string {
+export function formatMatchMinute(minute: number, extraTime = false): string {
   if (minute <= 0) return "0'";
+  if (extraTime) {
+    if (minute <= 120) return `${minute}'`;
+    return `120+${minute - 120}'`;
+  }
   if (minute <= 90) return `${minute}'`;
   return `90+${minute - 90}'`;
 }
@@ -244,23 +250,76 @@ function buildMatchSquad(
   club: Club,
   allPlayers: Record<string, Player>
 ): { xi: MatchPlayerState[]; bench: MatchPlayerState[] } {
-  const clubPlayers = Object.values(allPlayers).filter((p) => p.clubId === club.id);
+  const clubPlayers = Object.values(allPlayers).filter((p) => p.clubId === club.id && !p.isLoanedOut);
+  const healthyPlayers = clubPlayers.filter((p) => p.injuryWeeks === 0);
   const slots = FORMATIONS[club.tactics.formation];
 
-  // 保存済みスタメンに欠員・怪我人・レンタル放出者がいれば自動補完
-  let validLineup = club.tactics.lineupIds.filter((id) => {
+  const isHealthyAvailable = (id: string | undefined): id is string => {
+    if (!id) return false;
     const p = allPlayers[id];
-    return p && p.clubId === club.id && p.injuryWeeks === 0 && !p.isLoanedOut;
-  });
-  let validBench = club.tactics.benchIds.filter((id) => {
-    const p = allPlayers[id];
-    return p && p.clubId === club.id && p.injuryWeeks === 0 && !p.isLoanedOut && !validLineup.includes(id);
+    return Boolean(p && p.clubId === club.id && p.injuryWeeks === 0 && !p.isLoanedOut);
+  };
+
+  let slotLineup: (string | null)[] = slots.map((_, i) => {
+    const id = club.tactics.lineupIds[i];
+    return isHealthyAvailable(id) ? id : null;
   });
 
-  if (validLineup.length < 11) {
+  // 欠けたスロットだけベンチ→残りスカッドから適性最良の選手で穴埋め
+  const usedIds = new Set<string>(slotLineup.filter((id): id is string => Boolean(id)));
+  if (healthyPlayers.length < 11) {
     const auto = autoPickLineup(clubPlayers, club.tactics.formation);
-    validLineup = auto.lineupIds;
-    validBench = auto.benchIds;
+    slotLineup = slots.map((_, i) => auto.lineupIds[i] ?? null);
+    usedIds.clear();
+    slotLineup.forEach((id) => { if (id) usedIds.add(id); });
+  } else {
+    const validBenchFirst = club.tactics.benchIds.filter((id) => isHealthyAvailable(id) && !usedIds.has(id));
+    for (let i = 0; i < slots.length; i++) {
+      if (slotLineup[i]) continue;
+      const reqPos = slots[i];
+      const candidates = [
+        ...validBenchFirst.filter((id) => !usedIds.has(id)),
+        ...healthyPlayers.map((p) => p.id).filter((id) => !usedIds.has(id)),
+      ];
+      const uniq = Array.from(new Set(candidates));
+      let bestId: string | null = null;
+      let bestScore = -1;
+      for (const cid of uniq) {
+        const cp = allPlayers[cid];
+        const apt = getAptitudeMultiplier(cp, reqPos);
+        const fatMul = cp.fatigue > 75 ? 0.85 : cp.fatigue > 55 ? 0.94 : 1.0;
+        const benchBonus = validBenchFirst.includes(cid) ? 0.5 : 0;
+        const sc = cp.ovr * apt * fatMul + benchBonus;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestId = cid;
+        }
+      }
+      if (bestId) {
+        slotLineup[i] = bestId;
+        usedIds.add(bestId);
+      }
+    }
+  }
+
+  const finalLineupIds = slotLineup.filter((id): id is string => Boolean(id));
+  const finalBenchIds: string[] = [];
+  for (const id of club.tactics.benchIds) {
+    if (finalBenchIds.length >= 7) break;
+    if (isHealthyAvailable(id) && !usedIds.has(id)) {
+      finalBenchIds.push(id);
+      usedIds.add(id);
+    }
+  }
+  if (finalBenchIds.length < 7) {
+    const rest = healthyPlayers
+      .filter((p) => !usedIds.has(p.id))
+      .sort((a, b) => b.ovr - a.ovr);
+    for (const p of rest) {
+      if (finalBenchIds.length >= 7) break;
+      finalBenchIds.push(p.id);
+      usedIds.add(p.id);
+    }
   }
 
   const toMP = (p: Player, slotPos: Position): MatchPlayerState => {
@@ -291,8 +350,8 @@ function buildMatchSquad(
     };
   };
 
-  const xi = validLineup.slice(0, 11).map((id, i) => toMP(allPlayers[id], slots[i]));
-  const bench = validBench.slice(0, 7).map((id) => {
+  const xi = finalLineupIds.slice(0, 11).map((id, i) => toMP(allPlayers[id], slots[i]));
+  const bench = finalBenchIds.slice(0, 7).map((id) => {
     const p = allPlayers[id];
     return toMP(p, p.mainPosition);
   });
@@ -318,11 +377,20 @@ export function createLiveMatch(
   }));
 
   const addedTime = 2 + Math.floor(Math.random() * 3);
+  const addedTimeET = 1 + Math.floor(Math.random() * 2);
 
   return {
     fixtureId: fixture.id,
-    division: fixture.division,
+    division: fixture.division ?? home.division,
     round: fixture.round,
+    competition: fixture.competition ?? 'league',
+    stageLabel: getFixtureStageLabel(fixture),
+    isKnockout: Boolean(fixture.isKnockout),
+    neutralVenue: Boolean(fixture.neutralVenue),
+    extraTime: false,
+    addedTimeET,
+    penalties: null,
+    winnerClubId: undefined,
     homeClubId: home.id,
     awayClubId: away.id,
     homeColor: home.color,
@@ -390,7 +458,7 @@ function pushLog(
 ): void {
   M.logs.unshift({
     minute: M.minute,
-    minuteText: formatMatchMinute(M.minute),
+    minuteText: formatMatchMinute(M.minute, Boolean(M.extraTime)),
     side,
     type,
     text,
@@ -585,7 +653,8 @@ export function stepMatchMinute(
   const enableHighlights = opts?.enableHighlights ?? nowMs > 0;
   const highlightSpeedMul = opts?.highlightSpeedMul ?? 1.0;
   const addedTime = M.addedTime ?? 3;
-  const endMinute = 90 + addedTime;
+  const addedTimeET = M.addedTimeET ?? 2;
+  const endMinute = M.extraTime ? 120 + addedTimeET : 90 + addedTime;
 
   M.tickStartMs = nowMs;
   M.tickDurationMs = tickDurationMs;
@@ -614,24 +683,24 @@ export function stepMatchMinute(
     p.staminaNow = Math.max(8, p.staminaNow - (p.slotPos === 'GK' ? drain * 0.25 : drain));
   }
 
-  // 自動交代（CPUは63/74/82分、ユーザーも自動交代ONなら62/71/79/84分で実施）
-  if (M.minute === 63 || M.minute === 74 || M.minute === 82) {
+  // 自動交代（CPUは63/74/82/98/110分、ユーザーも自動交代ONなら62/71/79/84/96/108分で実施）
+  if (M.minute === 63 || M.minute === 74 || M.minute === 82 || (M.extraTime && (M.minute === 98 || M.minute === 110))) {
     if ('home' !== userSide) trySmartAutoSub(M, 'home', nowMs, 72);
     if ('away' !== userSide) trySmartAutoSub(M, 'away', nowMs, 72);
   }
   if (
     autoSubUser &&
     userSide &&
-    (M.minute === 62 || M.minute === 71 || M.minute === 79 || M.minute === 84)
+    (M.minute === 62 || M.minute === 71 || M.minute === 79 || M.minute === 84 || (M.extraTime && (M.minute === 96 || M.minute === 108)))
   ) {
     trySmartAutoSub(M, userSide, nowMs, M.minute >= 79 ? 64 : 56);
   }
 
-  // モメンタム（わずかに直近の流れを反映＋自然減衰）＋スタジアムLv連動ホーム補正
+  // モメンタム（わずかに直近の流れを反映＋自然減衰）＋スタジアムLv連動ホーム補正（中立地は0）
   const prevMom = M.momentum ?? 0;
   const momBias = prevMom * 0.012;
   const stadiumBonus = ((M.homeStadiumLv ?? 2) - 2) * 0.18;
-  const effHomeBoost = MATCH_PARAMS.homeBoost + stadiumBonus;
+  const effHomeBoost = M.neutralVenue ? 0 : MATCH_PARAMS.homeBoost + stadiumBonus;
   const hPossProb = sigmoid(MATCH_PARAMS.midSlope * (hR.mid + effHomeBoost + momBias - aR.mid));
   const isHome = Math.random() < hPossProb;
   const atkSide: 'home' | 'away' = isHome ? 'home' : 'away';
@@ -654,8 +723,8 @@ export function stepMatchMinute(
   const atkColor = isHome ? M.homeColor : M.awayColor;
   const homeAdv = isHome ? effHomeBoost : -effHomeBoost;
 
-  // アディショナルタイム込みでも90分換算の得点期待値を維持
-  const paceScale = 90 / endMinute;
+  // アディショナルタイム込みでも正規時間換算の得点期待値を維持
+  const paceScale = M.extraTime ? 30 / (30 + addedTimeET) : 90 / (90 + addedTime);
   const chanceProb =
     MATCH_PARAMS.baseAtk * paceScale * Math.exp(MATCH_PARAMS.attSlope * (atkR.att + homeAdv - defR.def));
 
@@ -718,7 +787,7 @@ export function stepMatchMinute(
     const clip = buildHighlightClip({
       id: `hl_${M.minute}_${M.highlightCount ?? 0}`,
       minute: M.minute,
-      minuteText: formatMatchMinute(M.minute),
+      minuteText: formatMatchMinute(M.minute, Boolean(M.extraTime)),
       isHome,
       pattern: hlPat,
       outcome,
@@ -747,13 +816,19 @@ export function stepMatchMinute(
   };
 
   if (M.minute === 1) {
-    pushLog(M, 'info', `キックオフ！ ${M.homeName} vs ${M.awayName}`);
+    pushLog(M, 'info', `キックオフ！ ${M.homeName} vs ${M.awayName}${M.neutralVenue ? '（中立地開催）' : ''}`);
   } else if (M.minute === 45) {
     pushLog(M, 'info', `前半終了：${M.homeName} ${M.hGoals} - ${M.aGoals} ${M.awayName}（このまま後半へ）`);
   } else if (M.minute === 46) {
     pushLog(M, 'info', `後半キックオフ！ 残り45分の勝負が始まります。`);
-  } else if (M.minute === 90) {
+  } else if (M.minute === 90 && !M.extraTime) {
     pushLog(M, 'info', `90分経過！ アディショナルタイムは ${addedTime}分 の表示。`);
+  } else if (M.extraTime && M.minute === 105) {
+    pushLog(M, 'info', `延長前半終了：${M.homeName} ${M.hGoals} - ${M.aGoals} ${M.awayName}`);
+  } else if (M.extraTime && M.minute === 106) {
+    pushLog(M, 'info', `延長後半キックオフ！ 決着まで残り15分。`);
+  } else if (M.extraTime && M.minute === 120) {
+    pushLog(M, 'info', `120分経過！ 延長アディショナルタイムは ${addedTimeET}分。`);
   }
 
   const isChance = Math.random() < chanceProb;
@@ -1296,9 +1371,134 @@ export function stepMatchMinute(
   updateTeamTargets(M.aCoords, M.aXI, M.aTac, aMent, false);
 
   if (M.minute >= endMinute) {
+    if (M.isKnockout && M.hGoals === M.aGoals && !M.extraTime) {
+      M.extraTime = true;
+      M.minute = 90;
+      M.hSubsLeft += 1;
+      M.aSubsLeft += 1;
+      pushLog(
+        M,
+        'info',
+        `90分終了で同点（${M.hGoals}-${M.aGoals}）！前後半15分の延長戦へ突入します（交代枠+1）。`
+      );
+      return;
+    }
+
+    if (M.isKnockout && M.hGoals === M.aGoals && M.extraTime) {
+      resolvePenaltyShootout(M);
+      M.finished = true;
+      return;
+    }
+
     M.finished = true;
-    pushLog(M, 'ft', `試合終了のホイッスル！ ${M.homeName} ${M.hGoals} - ${M.aGoals} ${M.awayName}`);
+    if (M.hGoals > M.aGoals) M.winnerClubId = M.homeClubId;
+    else if (M.aGoals > M.hGoals) M.winnerClubId = M.awayClubId;
+    pushLog(
+      M,
+      'ft',
+      `${M.extraTime ? '延長戦終了' : '試合終了'}のホイッスル！ ${M.homeName} ${M.hGoals} - ${M.aGoals} ${M.awayName}`
+    );
   }
+}
+
+function getPenaltyTakers(xi: MatchPlayerState[]): MatchPlayerState[] {
+  const score = (p: MatchPlayerState) => {
+    const base =
+      p.attributes.setPiece * 0.45 +
+      p.attributes.finishing * 0.35 +
+      p.attributes.composure * 0.20;
+    const sk =
+      getSkillPower(p.skills, 'セッター') * 2.5 +
+      getSkillPower(p.skills, '高精度') * 2.2 +
+      getSkillPower(p.skills, 'ゲームチェンジャー') * 2.5;
+    return base + sk - (p.slotPos === 'GK' ? 18 : 0);
+  };
+  return [...xi].sort((a, b) => score(b) - score(a));
+}
+
+function getPenaltyKeeperRating(xi: MatchPlayerState[]): number {
+  const gk = xi[0];
+  if (!gk) return 60;
+  return (
+    gk.attributes.gkSaving * 0.6 +
+    gk.attributes.composure * 0.4 +
+    getSkillPower(gk.skills, '守護神') * 2.8 +
+    getSkillPower(gk.skills, '1v1接近戦') * 2.2
+  );
+}
+
+function resolvePenaltyShootout(M: LiveMatchState): void {
+  const hTakers = getPenaltyTakers(M.hXI);
+  const aTakers = getPenaltyTakers(M.aXI);
+  const hKeeper = getPenaltyKeeperRating(M.hXI);
+  const aKeeper = getPenaltyKeeperRating(M.aXI);
+
+  const kickProb = (taker: MatchPlayerState, oppKeeper: number) => {
+    const atk =
+      taker.attributes.setPiece * 0.4 +
+      taker.attributes.finishing * 0.35 +
+      taker.attributes.composure * 0.25 +
+      getSkillPower(taker.skills, 'セッター') * 1.8 +
+      getSkillPower(taker.skills, '高精度') * 1.5 +
+      getSkillPower(taker.skills, 'ゲームチェンジャー') * 1.8;
+    return clamp(0.77 + (atk - oppKeeper) * 0.004, 0.62, 0.90);
+  };
+
+  let homeScore = 0;
+  let awayScore = 0;
+  const kicks: PenaltyKickRecord[] = [];
+
+  for (let round = 1; round <= 20; round++) {
+    const hTaker = hTakers[(round - 1) % hTakers.length];
+    const hScored = Math.random() < kickProb(hTaker, aKeeper);
+    if (hScored) homeScore++;
+    kicks.push({ side: 'home', takerName: hTaker.name, scored: hScored, round });
+
+    // 先攻5本目以内の早期決着判定（後攻が残り全部決めても届かない場合）
+    if (round <= 5) {
+      const aLeftBefore = 5 - (round - 1);
+      const hLeftAfter = 5 - round;
+      if (homeScore > awayScore + aLeftBefore) break;
+      if (awayScore > homeScore + hLeftAfter) break;
+    }
+
+    const aTaker = aTakers[(round - 1) % aTakers.length];
+    const aScored = Math.random() < kickProb(aTaker, hKeeper);
+    if (aScored) awayScore++;
+    kicks.push({ side: 'away', takerName: aTaker.name, scored: aScored, round });
+
+    if (round <= 5) {
+      const left = 5 - round;
+      if (homeScore > awayScore + left || awayScore > homeScore + left) break;
+    } else if (homeScore !== awayScore) {
+      break;
+    }
+  }
+
+  // 万一20巡同点時の最終強制決着
+  if (homeScore === awayScore) {
+    if (Math.random() < 0.5) {
+      homeScore++;
+      kicks.push({ side: 'home', takerName: hTakers[0].name, scored: true, round: 21 });
+    } else {
+      awayScore++;
+      kicks.push({ side: 'away', takerName: aTakers[0].name, scored: true, round: 21 });
+    }
+  }
+
+  M.penalties = { homeScore, awayScore, kicks };
+  M.winnerClubId = homeScore > awayScore ? M.homeClubId : M.awayClubId;
+  const winName = homeScore > awayScore ? M.homeName : M.awayName;
+  pushLog(
+    M,
+    'pk',
+    `PK戦決着！ ${M.homeName} ${homeScore} - ${awayScore} ${M.awayName}（勝者：${winName}）`
+  );
+  pushLog(
+    M,
+    'ft',
+    `試合終了：${M.homeName} ${M.hGoals}-${M.aGoals} ${M.awayName}（PK ${homeScore}-${awayScore}）`
+  );
 }
 
 /** 試合を最後まで一括シミュレート（CPU対戦・スキップ用） */

@@ -271,9 +271,25 @@ export function formatMoney(m: number, showSign = false): string {
   return `${sign}${Number.isInteger(oku) ? oku.toLocaleString('ja-JP') : oku.toFixed(1)}億円`;
 }
 
+export const DIVISION_LABELS: Record<Division, string> = {
+  D1: '1部（D1・プレミア）',
+  D2: '2部（D2・チャンピオンシップ）',
+  D3: '3部（D3・リーグワン）',
+  INTL: '海外強豪（国際）',
+};
+
+export const DIVISION_SHORT_LABELS: Record<Division, string> = {
+  D1: '1部リーグ',
+  D2: '2部リーグ',
+  D3: '3部リーグ',
+  INTL: '海外強豪',
+};
+
 export interface ClubMaster {
   id: string;
   division: Division;
+  country?: string;
+  homeRegion?: Region;
   name: string;
   shortName: string;
   regionName: string;
@@ -318,6 +334,35 @@ export const CLUB_MASTERS: ClubMaster[] = [
   { id:'csky', division:'D2', name:'コヴェントリー・スカイFC', shortName:'CSK', regionName:'コヴェントリー', baseOvr:68.0, budgetEurM:30, color:'#0ea5e9', accent:'#f8fafc', founded:1883, stadium:'スカイ・アリーナ', expectation:'中位安定', logo:{ shape:'shield', pattern:'sash', icon:'bolt' }, desc:'機動力＆ショートカウンターの中堅', history:'自動車産業の街から幾度もの経営危機を乗り越えて這い上がってきた不屈のクラブ。軽快な機動力と連動したショートカウンターを武器に、再びトップリーグの舞台を夢見る。', defaultTactics:{ formation:'4-4-2', attack:'short_counter', route:'balanced', line:'mid', press:'high', build:'direct' } },
   { id:'dpir', division:'D2', name:'デヴォン・パイレーツFC', shortName:'DPI', regionName:'プリマス', baseOvr:67.0, budgetEurM:26, color:'#15803d', accent:'#111827', founded:1886, stadium:'パイレーツ・パーク', expectation:'D2残留・下剋上', logo:{ shape:'crest', pattern:'solid', icon:'skull' }, desc:'小規模予算・熱狂ホームの下剋上クラブ', history:'南西端の港町から毎試合長距離遠征を戦う小規模クラブ。資金力では下位だが、団結力と割り切ったカウンター戦術で格上を次々と喰らうジャイアントキリングが持ち味。', defaultTactics:{ formation:'5-3-2', attack:'long_counter', route:'wings', line:'low', press:'low', build:'direct' } },
   { id:'oxsc', division:'D2', name:'オックスフォード・スカラーズFC', shortName:'OXS', regionName:'オックスフォード', baseOvr:66.0, budgetEurM:23, color:'#d97706', accent:'#1e3a8a', founded:1893, stadium:'カレッジ・グラウンド', expectation:'D2残留（挑戦者）', logo:{ shape:'shield', pattern:'halves', icon:'book' }, desc:'最下位予想・知略と育成で挑む最難関', history:'世界的学園都市を本拠に、リーグ最小規模の予算と戦力で2部へ挑む最下位予想のダークホース。データと育成と知略を駆使して大番狂わせを起こす、監督の腕が最も試されるクラブ。', defaultTactics:{ formation:'4-2-3-1', attack:'possession', route:'center', line:'mid', press:'mid', build:'short' } },
+  // D3 (12クラブ)
+  { id:'bham', division:'D3', name:'バーミンガム・カナルFC', shortName:'BHM', regionName:'バーミンガム', baseOvr:65.5, budgetEurM:21, color:'#1e40af', accent:'#f8fafc', founded:1875, stadium:'カナル・アンドリュース', expectation:'D3優勝・即時昇格', logo:{ shape:'shield', pattern:'sash', icon:'bridge' }, desc:'3部最大の予算と名門の誇り', history:'運河網が張り巡らされた工業都市の古豪。悔しい3部降格を経験したが、圧倒的な動員力と3部トップクラスの予算で1年での2部復帰を至上命題とする。', defaultTactics:{ formation:'4-2-3-1', attack:'possession', route:'wings', line:'high', press:'mid', build:'short' } },
+  { id:'bolw', division:'D3', name:'ランカシャー・ミルズFC', shortName:'BMW', regionName:'ボルトン', baseOvr:65.0, budgetEurM:20, color:'#334155', accent:'#38bdf8', founded:1874, stadium:'ミルズ・スタジアム', expectation:'自動昇格（TOP2）', logo:{ shape:'circle', pattern:'solid', icon:'star' }, desc:'堅守と組織力で再起を期す古豪', history:'かつて1部リーグを長年戦った北西部の名門クラブ。堅実な3バックと球際の強さを軸に、再びトップリーグの舞台へ戻る長い航海を続けている。', defaultTactics:{ formation:'3-5-2', attack:'balanced', route:'wings', line:'mid', press:'mid', build:'direct' } },
+  { id:'pors', division:'D3', name:'ソレント・ネイビーFC', shortName:'SNV', regionName:'ポーツマス', baseOvr:64.5, budgetEurM:19, color:'#1d4ed8', accent:'#fde047', founded:1898, stadium:'ソレント・パーク', expectation:'自動昇格（TOP2）', logo:{ shape:'crest', pattern:'halves', icon:'anchor' }, desc:'港町の熱狂・縦に速い攻撃', history:'海軍の街として栄えた南海岸の伝統クラブ。狭いスタンドに響き渡る大声援を背に、奪って即座に縦へ突き刺すダイナミックな攻撃で昇格を狙う。', defaultTactics:{ formation:'4-4-2', attack:'short_counter', route:'wings', line:'mid', press:'high', build:'direct' } },
+  { id:'blkp', division:'D3', name:'シーサイド・タンジェリンFC', shortName:'SST', regionName:'ブラックプール', baseOvr:64.0, budgetEurM:18, color:'#ea580c', accent:'#f8fafc', founded:1887, stadium:'ブルーム・フィールド', expectation:'昇格争い', logo:{ shape:'shield', pattern:'solid', icon:'wave' }, desc:'海風のサイドアタック・歴史的強豪', history:'アイリッシュ海沿いのリゾート地に根付く鮮やかなオレンジの古豪。スピード豊かな両翼と積極的なクロス攻撃で相手の守備網を揺さぶる。', defaultTactics:{ formation:'4-3-3', attack:'balanced', route:'wings', line:'mid', press:'mid', build:'short' } },
+  { id:'petb', division:'D3', name:'フェンランド・ユナイテッド', shortName:'FLU', regionName:'ピーターバラ', baseOvr:63.5, budgetEurM:17, color:'#0369a1', accent:'#f8fafc', founded:1934, stadium:'フェンランド・ロード', expectation:'昇格争い', logo:{ shape:'diamond', pattern:'stripes', icon:'bolt' }, desc:'攻撃全振り・若手発掘の名巧', history:'下部リーグから才能ある攻撃的若手を次々に掘り起こし、上位クラブへ輩出し続けてきた育成型アタッキングクラブ。打ち合い上等の攻撃サッカーが信条。', defaultTactics:{ formation:'4-2-3-1', attack:'short_counter', route:'center', line:'high', press:'high', build:'short' } },
+  { id:'barc', division:'D3', name:'サウスヨーク・マイナーズ', shortName:'SYM', regionName:'バーンズリー', baseOvr:63.0, budgetEurM:16, color:'#be123c', accent:'#f8fafc', founded:1887, stadium:'オーク・ウェル', expectation:'上位フィニッシュ', logo:{ shape:'crest', pattern:'solid', icon:'anvil' }, desc:'走力と闘争心・データ育成クラブ', history:'炭鉱の街の誇りを胸に、データ分析を活用した若手獲得と運動量豊富なハイプレスで上位勢を脅かす実力派クラブ。', defaultTactics:{ formation:'3-5-2', attack:'short_counter', route:'balanced', line:'mid', press:'high', build:'direct' } },
+  { id:'read', division:'D3', name:'バークシャー・クラウンズ', shortName:'BKC', regionName:'レディング', baseOvr:62.5, budgetEurM:15, color:'#2563eb', accent:'#f8fafc', founded:1871, stadium:'クラウン・フィールド', expectation:'上位フィニッシュ', logo:{ shape:'circle', pattern:'hoops', icon:'crown' }, desc:'育成中心・青白ボーダーの古豪', history:'1871年創設の長い歴史を誇る南部の古豪。近年はアカデミー出身の若い選手たちを積極起用し、丁寧なパスワークで再建を進めている。', defaultTactics:{ formation:'4-3-3', attack:'possession', route:'balanced', line:'mid', press:'mid', build:'short' } },
+  { id:'wycm', division:'D3', name:'チルターン・ワンダラーズ', shortName:'CTW', regionName:'ハイウィコム', baseOvr:62.0, budgetEurM:14, color:'#0f766e', accent:'#bae6fd', founded:1887, stadium:'ヒルズ・パーク', expectation:'中位安定', logo:{ shape:'shield', pattern:'halves', icon:'oak' }, desc:'堅固ブロックとセットプレーの達人', history:'丘陵地帯の小さな街からプロの舞台へ定着した粘り強いクラブ。肉弾戦と緻密なセットプレーで格上を幾度も苦しめる。', defaultTactics:{ formation:'4-4-2', attack:'long_counter', route:'wings', line:'low', press:'low', build:'direct' } },
+  { id:'linc', division:'D3', name:'リンカンシャー・インプス', shortName:'LCI', regionName:'リンカン', baseOvr:61.5, budgetEurM:13, color:'#b91c1c', accent:'#e2e8f0', founded:1884, stadium:'キャッスル・バンク', expectation:'中位安定', logo:{ shape:'crest', pattern:'stripes', icon:'castle' }, desc:'規律ある守備と電光石火の反撃', history:'大聖堂と古城の街に愛される情熱的な市民クラブ。統率された守備陣形と素早いサイドチェンジで国内カップ戦でのジャイアントキリングも得意とする。', defaultTactics:{ formation:'4-4-2', attack:'long_counter', route:'balanced', line:'low', press:'mid', build:'direct' } },
+  { id:'exet', division:'D3', name:'エクセター・グレシアンズ', shortName:'EXG', regionName:'エクセター', baseOvr:61.0, budgetEurM:12, color:'#dc2626', accent:'#1e293b', founded:1901, stadium:'セント・パーク', expectation:'D3定着・育成', logo:{ shape:'shield', pattern:'stripes', icon:'star' }, desc:'サポーター所有・地域密着のポゼッション', history:'ファンがクラブを所有する稀有な市民クラブ。潤沢な資金はないが、揺るぎないアカデミー育成とボールを大切にする攻撃思想を貫く。', defaultTactics:{ formation:'3-5-2', attack:'possession', route:'center', line:'mid', press:'mid', build:'short' } },
+  { id:'shrw', division:'D3', name:'セヴァーン・タウンFC', shortName:'SVT', regionName:'シュルーズベリー', baseOvr:60.5, budgetEurM:11, color:'#1e3a8a', accent:'#facc15', founded:1886, stadium:'リバー・メドウ', expectation:'D3残留', logo:{ shape:'circle', pattern:'stripes', icon:'lion' }, desc:'泥臭い堅守で生き残る労働者クラブ', history:'セヴァーン川に抱かれた市場町の質実剛健なクラブ。5バックでゴール前を固める割り切った戦い方で、予算差を覆すしぶとさを誇る。', defaultTactics:{ formation:'5-3-2', attack:'long_counter', route:'balanced', line:'low', press:'low', build:'direct' } },
+  { id:'carl', division:'D3', name:'ボーダー・フォートレスFC', shortName:'BDF', regionName:'カーライル', baseOvr:59.5, budgetEurM:10, color:'#0284c7', accent:'#ef4444', founded:1904, stadium:'フォート・パーク', expectation:'D3残留（最難関挑戦）', logo:{ shape:'crest', pattern:'sash', icon:'castle' }, desc:'最北部・最小予算からの下剋上物語', history:'スコットランド国境の要塞都市に本拠を構える国内3部最小クラスの挑戦者。資金も戦力も底辺だが、ここから1部・欧州制覇へ駆け上がれば伝説となる。', defaultTactics:{ formation:'5-3-2', attack:'long_counter', route:'wings', line:'low', press:'low', build:'direct' } },
+];
+
+/** 国際大会（チャンピオンズカップ）参戦・海外強豪12クラブ */
+export const INTL_CLUB_MASTERS: ClubMaster[] = [
+  { id:'rmad', division:'INTL', country:'スペイン', homeRegion:'WEU', name:'マドリード・ブランコCF', shortName:'RMB', regionName:'マドリード', baseOvr:85.5, budgetEurM:360, color:'#f8fafc', accent:'#eab308', founded:1902, stadium:'エスタディオ・ブランコ', expectation:'欧州制覇', logo:{ shape:'circle', pattern:'solid', icon:'crown' }, desc:'欧州最多王座を誇る白い絶対王者', history:'歴史・資本・個の圧倒的クオリティすべてが世界最高峰に君臨するスペインのメガクラブ。土壇場での勝負強さとスター軍団の決定力で欧州の頂点に居続ける。', defaultTactics:{ formation:'4-3-3', attack:'balanced', route:'wings', line:'mid', press:'mid', build:'short' } },
+  { id:'bmun', division:'INTL', country:'ドイツ', homeRegion:'WEU', name:'ミュンヘン・バイエルンSC', shortName:'MBY', regionName:'ミュンヘン', baseOvr:85.0, budgetEurM:330, color:'#dc2626', accent:'#f8fafc', founded:1900, stadium:'バイエルン・アレーナ', expectation:'欧州制覇', logo:{ shape:'circle', pattern:'halves', icon:'star' }, desc:'圧倒的組織力とハイプレスのドイツ王者', history:'精密機械のような組織プレスと縦への破壊力を備えたブンデス絶対王者。容赦ない得点力と盤石の経営力で欧州タイトルを常に狙う。', defaultTactics:{ formation:'4-2-3-1', attack:'short_counter', route:'wings', line:'high', press:'high', build:'short' } },
+  { id:'bcat', division:'INTL', country:'スペイン', homeRegion:'WEU', name:'バルセロナ・アスルFC', shortName:'BAS', regionName:'バルセロナ', baseOvr:84.5, budgetEurM:300, color:'#1d4ed8', accent:'#be123c', founded:1899, stadium:'カンプ・アスル', expectation:'欧州制覇', logo:{ shape:'shield', pattern:'stripes', icon:'star' }, desc:'世界最高峰の育成と超ポゼッション', history:'伝説的アカデミーから湧き出る天才たちと芸術的なパスサッカーで世界を魅了するカタルーニャの巨人。ボール支配と中央崩しで相手を完全に封じ込める。', defaultTactics:{ formation:'4-3-3', attack:'possession', route:'center', line:'high', press:'high', build:'short' } },
+  { id:'psgl', division:'INTL', country:'フランス', homeRegion:'WEU', name:'パリ・ルミエールSG', shortName:'PSG', regionName:'パリ', baseOvr:84.0, budgetEurM:340, color:'#0f172a', accent:'#ef4444', founded:1970, stadium:'パルク・ルミエール', expectation:'欧州制覇', logo:{ shape:'circle', pattern:'sash', icon:'crown' }, desc:'光の都のメガ資本・超高速アタック', history:'莫大な資本と華麗な攻撃タレントを擁するフランスの絶対強豪。圧倒的なスピードと突破力で一瞬のうちに試合を決め切る。', defaultTactics:{ formation:'4-3-3', attack:'short_counter', route:'wings', line:'high', press:'high', build:'short' } },
+  { id:'intn', division:'INTL', country:'イタリア', homeRegion:'WEU', name:'インテル・ロンバルディア', shortName:'ILB', regionName:'ミラノ', baseOvr:83.5, budgetEurM:250, color:'#1e3a8a', accent:'#0f172a', founded:1908, stadium:'ロンバルディア・アリーナ', expectation:'欧州上位', logo:{ shape:'circle', pattern:'stripes', icon:'dragon' }, desc:'洗練された3-5-2と鉄壁の切り替え', history:'イタリア伝統の戦術美を極めた3バックの達人。緻密な守備ブロックからWBと2トップが一気に襲いかかる欧州屈指の難敵。', defaultTactics:{ formation:'3-5-2', attack:'short_counter', route:'balanced', line:'mid', press:'mid', build:'short' } },
+  { id:'milr', division:'INTL', country:'イタリア', homeRegion:'WEU', name:'ミラノ・ロッソネリAC', shortName:'MRN', regionName:'ミラノ', baseOvr:83.0, budgetEurM:245, color:'#991b1b', accent:'#0f172a', founded:1899, stadium:'サン・ロッソ', expectation:'欧州上位', logo:{ shape:'shield', pattern:'stripes', icon:'bolt' }, desc:'欧州杯の伝説を刻む赤黒の名門', history:'数多の欧州王座を勝ち取ってきた伝統の赤黒軍団。鋭いサイドアタックとエレガントな中盤支配で再び頂点を窺う。', defaultTactics:{ formation:'4-2-3-1', attack:'balanced', route:'wings', line:'mid', press:'high', build:'short' } },
+  { id:'amdr', division:'INTL', country:'スペイン', homeRegion:'WEU', name:'アトレティコ・カスティーリャ', shortName:'AMC', regionName:'マドリード', baseOvr:82.5, budgetEurM:235, color:'#dc2626', accent:'#1e3a8a', founded:1903, stadium:'エスタディオ・メトロ', expectation:'欧州上位', logo:{ shape:'shield', pattern:'stripes', icon:'castle' }, desc:'鉄血の堅守速攻・欧州屈指の難攻不落', history:'闘志と献身を体現する堅守速攻の申し子。強固なブロックと一撃必殺のカウンターで、いかなる強豪をも地獄へ引きずり込む。', defaultTactics:{ formation:'4-4-2', attack:'long_counter', route:'balanced', line:'low', press:'mid', build:'direct' } },
+  { id:'bvbd', division:'INTL', country:'ドイツ', homeRegion:'WEU', name:'ドルトムント・ゲルプBV', shortName:'DGB', regionName:'ドルトムント', baseOvr:82.0, budgetEurM:215, color:'#eab308', accent:'#0f172a', founded:1909, stadium:'ゲルプ・パルク', expectation:'GL突破', logo:{ shape:'circle', pattern:'solid', icon:'bolt' }, desc:'黄色い壁と超絶スピードの若手軍団', history:'熱狂的な大観衆と世界最高クラスの若手育成・発掘力を持つドイツの雄。目にも留まらぬ高速カウンターで欧州強豪を撃破する。', defaultTactics:{ formation:'4-2-3-1', attack:'short_counter', route:'wings', line:'high', press:'high', build:'direct' } },
+  { id:'jtur', division:'INTL', country:'イタリア', homeRegion:'WEU', name:'トリノ・ビアンコネリFC', shortName:'TBN', regionName:'トリノ', baseOvr:82.0, budgetEurM:230, color:'#334155', accent:'#f8fafc', founded:1897, stadium:'ビアンコ・スタジアム', expectation:'GL突破', logo:{ shape:'crest', pattern:'stripes', icon:'lion' }, desc:'勝利への執念と重厚なゲーム管理', history:'イタリア最多クラスの国内王座を誇る白黒の老貴婦人。試合運びの巧みさと堅い守備組織はトーナメントで無類の強さを誇る。', defaultTactics:{ formation:'3-5-2', attack:'balanced', route:'balanced', line:'low', press:'mid', build:'short' } },
+  { id:'bnfl', division:'INTL', country:'ポルトガル', homeRegion:'WEU', name:'リスボン・アギアスSL', shortName:'LBA', regionName:'リスボン', baseOvr:81.0, budgetEurM:190, color:'#b91c1c', accent:'#f8fafc', founded:1904, stadium:'エスタディオ・ダ・ルス', expectation:'GL突破', logo:{ shape:'crest', pattern:'solid', icon:'hawk' }, desc:'南米ルートと屈指のアカデミーの宝庫', history:'欧州と南米を結ぶスカウト網と最高峰の育成組織で世界基準のテクニシャンを絶え間なく生み出すポルトガルの名門。', defaultTactics:{ formation:'4-2-3-1', attack:'possession', route:'wings', line:'high', press:'high', build:'short' } },
+  { id:'ajxa', division:'INTL', country:'オランダ', homeRegion:'WEU', name:'アムステルダム・オラニエFC', shortName:'AOF', regionName:'アムステルダム', baseOvr:80.5, budgetEurM:185, color:'#ef4444', accent:'#f8fafc', founded:1900, stadium:'オラニエ・アレーナ', expectation:'GL突破', logo:{ shape:'circle', pattern:'sash', icon:'oak' }, desc:'トータルフットボールの系譜を継ぐ名門', history:'美しく攻撃的なパスワークと若手の抜擢で一時代を築き続けてきたオランダの象徴。創造性あふれる中盤と高いラインが武器。', defaultTactics:{ formation:'4-3-3', attack:'possession', route:'balanced', line:'high', press:'high', build:'short' } },
+  { id:'olmr', division:'INTL', country:'フランス', homeRegion:'WEU', name:'マルセイユ・アズールOM', shortName:'MAO', regionName:'マルセイユ', baseOvr:80.0, budgetEurM:180, color:'#0ea5e9', accent:'#f8fafc', founded:1899, stadium:'ヴェロ・アズール', expectation:'GL突破', logo:{ shape:'shield', pattern:'sash', icon:'anchor' }, desc:'地中海の熱狂と不屈の闘争心', history:'フランス屈指の熱狂的サポーターに支えられる港町の名門。アグレッシブなハイプレスと激しい球際でホームの戦いに絶対の自信を持つ。', defaultTactics:{ formation:'4-3-3', attack:'short_counter', route:'wings', line:'mid', press:'high', build:'direct' } },
 ];
 
 export const CLUB_PALETTES: [string, string][] = [
@@ -350,18 +395,25 @@ const ATTACK_LABELS_JP: Record<Tactics['attack'], string> = {
   balanced: 'バランス攻撃',
 };
 
-export function generateRandomClubMaster(division: Division = 'D2'): ClubMaster {
+export function generateRandomClubMaster(division: import('./types').DomesticDivision = 'D3'): ClubMaster {
   const pickOne = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
   const [city, cCode] = pickOne(RAND_CITIES);
   const [suf, sCode] = pickOne(RAND_SUFFIXES);
   const [color, accent] = pickOne(CLUB_PALETTES);
   const name = `${city}・${suf}`;
   const shortName = `${cCode.slice(0, 2)}${sCode.slice(0, 1)}`.toUpperCase();
-  const isD1 = division === 'D1';
-  const baseOvr = Math.round((isD1 ? 73.5 + Math.random() * 6.0 : 66.0 + Math.random() * 5.5) * 2) / 2;
-  const budgetEurM = isD1
-    ? Math.round(110 + (baseOvr - 73.5) * 18 + (Math.random() * 20 - 10))
-    : Math.round(24 + (baseOvr - 66.0) * 5.2 + (Math.random() * 6 - 3));
+  const baseOvr =
+    division === 'D1'
+      ? Math.round((73.5 + Math.random() * 6.0) * 2) / 2
+      : division === 'D2'
+      ? Math.round((66.0 + Math.random() * 5.5) * 2) / 2
+      : Math.round((59.5 + Math.random() * 5.0) * 2) / 2;
+  const budgetEurM =
+    division === 'D1'
+      ? Math.round(110 + (baseOvr - 73.5) * 18 + (Math.random() * 20 - 10))
+      : division === 'D2'
+      ? Math.round(23 + (baseOvr - 66.0) * 4.2 + (Math.random() * 4 - 2))
+      : Math.round(10 + (baseOvr - 59.5) * 1.8 + (Math.random() * 2 - 1));
   const formation = pickOne<FormationName>(['4-3-3', '4-2-3-1', '4-4-2', '3-5-2', '5-3-2']);
   const attack = pickOne<Tactics['attack']>(['possession', 'short_counter', 'long_counter', 'balanced']);
   const line = pickOne<Tactics['line']>(['high', 'mid', 'low']);
@@ -373,18 +425,23 @@ export function generateRandomClubMaster(division: Division = 'D2'): ClubMaster 
     `長らくアマチュアリーグで愛されてきた${city}の地域クラブが、市民出資プロジェクトを経てついにプロリーグ参入を果たした。${name}の名のもと、生え抜き若手とともに下剋上の物語を紡ぐ。`,
     `世界各国の埋もれた原石を発掘・育成する新コンセプトで誕生した${city}の野心派クラブ。既存の常識にとらわれない戦術と大胆な選手起用で、名門クラブの牙城を脅かす存在を目指す。`,
   ];
-  const expectation = isD1
-    ? (baseOvr >= 78 ? '上位フィニッシュ' : baseOvr >= 75.5 ? '中位安定' : 'D1残留')
-    : (baseOvr >= 70.5 ? '昇格争い' : baseOvr >= 68.5 ? '中位上位・育成' : 'D2残留・新興挑戦');
+  const expectation =
+    division === 'D1'
+      ? baseOvr >= 78 ? '上位フィニッシュ' : baseOvr >= 75.5 ? '中位安定' : 'D1残留'
+      : division === 'D2'
+      ? baseOvr >= 70.5 ? '昇格争い' : baseOvr >= 68.5 ? '中位上位・育成' : 'D2残留・新興挑戦'
+      : baseOvr >= 63.5 ? 'D2昇格挑戦' : baseOvr >= 61.5 ? '中位安定・育成' : 'D3残留・ゼロから再建';
   return {
     id: `custom_${Date.now().toString(36).slice(-4)}_${Math.floor(Math.random() * 99)}`,
     isCustom: true,
     division,
+    country: 'イングランド',
+    homeRegion: 'ENG',
     name,
     shortName,
     regionName: city,
     baseOvr,
-    budgetEurM,
+    budgetEurM: Math.max(8, budgetEurM),
     color,
     accent,
     founded: 2026,

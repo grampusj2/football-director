@@ -10,7 +10,7 @@ import {
   formatMoney,
   generateRandomClubMaster,
 } from '../engine/constants';
-import type { Division, Tactics } from '../engine/types';
+import type { DomesticDivision, Tactics } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 import { ClubLogo } from './ClubLogo';
 
@@ -31,14 +31,14 @@ const PRESS_JP: Record<Tactics['press'], string> = {
   low: 'リトリート',
 };
 
-type TitleMode = 'D1' | 'D2' | 'CUSTOM';
+type TitleMode = 'D1' | 'D2' | 'D3' | 'CUSTOM';
 
 export const TitleScreen: React.FC = () => {
   const { hasSavedGame, savedSummary, loadSavedCareer, startNewCareer, importSaveJson } = useGameStore();
-  const [mode, setMode] = useState<TitleMode>('D2');
+  const [mode, setMode] = useState<TitleMode>('D3');
   const [clubIdx, setClubIdx] = useState(0);
-  const [customDiv, setCustomDiv] = useState<Division>('D2');
-  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D2'));
+  const [customDiv, setCustomDiv] = useState<DomesticDivision>('D3');
+  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D3'));
   const [importError, setImportError] = useState<string | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -97,14 +97,21 @@ export const TitleScreen: React.FC = () => {
     }
   };
 
-  const flv = sel.division === 'D1' ? (sel.baseOvr >= 81 ? 4 : 3) : sel.baseOvr >= 70.5 ? 2 : 1;
-  const ovrPct = Math.max(12, Math.min(100, Math.round(((sel.baseOvr - 62) / 24) * 100)));
+  const flv =
+    sel.division === 'D1'
+      ? sel.baseOvr >= 81 ? 4 : 3
+      : sel.division === 'D2'
+      ? sel.baseOvr >= 70.5 ? 2 : 1
+      : 1;
+  const ovrPct = Math.max(10, Math.min(100, Math.round(((sel.baseOvr - 56) / 30) * 100)));
   const budPct =
     sel.division === 'D1'
       ? Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 320) * 100)))
-      : Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 60) * 100)));
+      : sel.division === 'D2'
+      ? Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 60) * 100)))
+      : Math.max(15, Math.min(100, Math.round((sel.budgetEurM / 24) * 100)));
   const starCount =
-    sel.baseOvr >= 82 ? 5 : sel.baseOvr >= 78.5 ? 4.5 : sel.baseOvr >= 75 ? 4 : sel.baseOvr >= 71.5 ? 3.5 : sel.baseOvr >= 68.5 ? 3 : 2.5;
+    sel.baseOvr >= 82 ? 5 : sel.baseOvr >= 78.5 ? 4.5 : sel.baseOvr >= 75 ? 4 : sel.baseOvr >= 71.5 ? 3.5 : sel.baseOvr >= 68.5 ? 3 : sel.baseOvr >= 64.5 ? 2.5 : sel.baseOvr >= 61.5 ? 2 : 1.5;
 
   const cycleCustomColor = () => {
     const idx = CLUB_PALETTES.findIndex(([c]) => c === customClub.color);
@@ -179,7 +186,11 @@ export const TitleScreen: React.FC = () => {
               <div className="text-sm sm:text-base font-black text-white truncate mt-0.5">
                 {savedSummary
                   ? `${savedSummary.clubName}（${savedSummary.division}・Season ${savedSummary.season} ${
-                      savedSummary.round <= 22 ? `第${savedSummary.round}節` : 'オフシーズン'
+                      savedSummary.pendingLabel
+                        ? savedSummary.pendingLabel
+                        : savedSummary.round <= 22
+                        ? `第${savedSummary.round}節`
+                        : 'オフシーズン'
                     }）`
                   : '前回の続きから再開できます'}
               </div>
@@ -202,8 +213,8 @@ export const TitleScreen: React.FC = () => {
 
         {/* 就任クラブ選択パネル（スマホ1画面一体型） */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xl">
-          {/* 上部：1部 / 2部 / 新クラブ創設 */}
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+          {/* 上部：1部 / 2部 / 3部 / 新クラブ創設 */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
             <button
               onClick={() => {
                 setMode('D1');
@@ -216,7 +227,7 @@ export const TitleScreen: React.FC = () => {
               }`}
             >
               <div>1部リーグ</div>
-              <div className="text-[10px] font-normal opacity-80">12クラブ</div>
+              <div className="text-[10px] font-normal opacity-80">D1・12クラブ</div>
             </button>
             <button
               onClick={() => {
@@ -230,7 +241,21 @@ export const TitleScreen: React.FC = () => {
               }`}
             >
               <div>2部リーグ</div>
-              <div className="text-[10px] font-normal opacity-80">12クラブ</div>
+              <div className="text-[10px] font-normal opacity-80">D2・12クラブ</div>
+            </button>
+            <button
+              onClick={() => {
+                setMode('D3');
+                setClubIdx(0);
+              }}
+              className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
+                mode === 'D3'
+                  ? 'bg-indigo-400 text-slate-950 border-indigo-300 shadow'
+                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              <div>3部リーグ</div>
+              <div className="text-[10px] font-normal opacity-80">D3・12クラブ</div>
             </button>
             <button
               onClick={() => setMode('CUSTOM')}
@@ -290,7 +315,7 @@ export const TitleScreen: React.FC = () => {
                 <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] text-slate-400 font-bold">参入:</span>
-                    {(['D2', 'D1'] as const).map((div) => (
+                    {(['D3', 'D2', 'D1'] as const).map((div) => (
                       <button
                         key={div}
                         onClick={() => {
@@ -303,7 +328,7 @@ export const TitleScreen: React.FC = () => {
                             : 'bg-slate-950 text-slate-300 border-slate-700'
                         }`}
                       >
-                        {div === 'D1' ? '1部' : '2部'}
+                        {div === 'D1' ? '1部' : div === 'D2' ? '2部' : '3部'}
                       </button>
                     ))}
                   </div>
@@ -353,7 +378,7 @@ export const TitleScreen: React.FC = () => {
                         className="px-1.5 py-0.5 rounded font-bold text-white"
                         style={{ background: sel.color }}
                       >
-                        {sel.division === 'D1' ? '1部リーグ' : '2部リーグ'}
+                        {sel.division === 'D1' ? '1部リーグ' : sel.division === 'D2' ? '2部リーグ' : '3部リーグ'}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">
                         創設{sel.founded}年

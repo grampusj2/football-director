@@ -280,8 +280,9 @@ export function applyMatchStatsToPlayers(opts: {
   round: number;
   isPlayerClub: boolean;
   newsOut: NewsItem[];
+  injuryScale?: number;
 }): Map<string, { minutes: number; rating: number }> {
-  const { participants, players, season, round, isPlayerClub, newsOut } = opts;
+  const { participants, players, season, round, isPlayerClub, newsOut, injuryScale = 1.0 } = opts;
   const map = new Map<string, { minutes: number; rating: number }>();
 
   for (const mp of participants) {
@@ -293,11 +294,11 @@ export function applyMatchStatsToPlayers(opts: {
     p.seasonRatingSum += mp.rating;
     map.set(p.id, { minutes: mp.minutesPlayed, rating: mp.rating });
 
-    // 負傷判定
+    // 負傷判定（injuryProneが高いほど負傷しやすい正しい向きへ修正）
     const fatMul = p.fatigue > 80 ? 4.2 : p.fatigue > 60 ? 2.0 : 1.0;
     const ironMul = p.skills.includes('鉄人') ? 0.5 : 1.0;
-    const proneMul = 1.45 - p.injuryProne * 0.09;
-    const injProb = 0.008 * fatMul * ironMul * proneMul;
+    const proneMul = 0.55 + p.injuryProne * 0.09;
+    const injProb = 0.008 * fatMul * ironMul * proneMul * injuryScale;
 
     if (Math.random() < injProb) {
       const sev = Math.random();
@@ -321,29 +322,100 @@ export function applyMatchStatsToPlayers(opts: {
   return map;
 }
 
+/** ミッドウィーク公式戦（カップ・国際）後の疲労・小幅成長・休養回復を反映 */
+export function applyMidweekMatchAftermath(opts: {
+  club: Club;
+  squad: Player[];
+  playedMap: Map<string, { minutes: number; rating: number }>;
+}): void {
+  const { club, squad, playedMap } = opts;
+  const facMul = [1.0, 1.0, 1.12, 1.25, 1.38, 1.50][clamp(club.facilities.trainingLv, 1, 5)];
+  const weightsCache = POSITION_OVR_WEIGHTS;
+
+  for (const p of squad) {
+    if (p.isLoanedOut) continue;
+    const info = playedMap.get(p.id);
+    if (!info || info.minutes <= 0) {
+      // ベンチ・温存メンバーは連戦で休養効果を得られる
+      p.fatigue = clamp(Math.round(p.fatigue - 6), 0, 100);
+      continue;
+    }
+
+    const ironRecovery = p.skills.includes('鉄人') ? 0.85 : 1.0;
+    const matchFat = Math.round((info.minutes / 90) * 14 * ironRecovery);
+    p.fatigue = clamp(Math.round(p.fatigue + matchFat), 0, 100);
+    if (p.chemistry < 100) {
+      p.chemistry = Math.min(100, p.chemistry + (p.skills.includes('チームプレイヤー') ? 2 : 1));
+    }
+
+    // 成長フェーズの選手のみ小幅の実戦経験値（通常の約0.35倍）
+    const decStart = getDeclineStartAge(p);
+    if (p.age < decStart && p.injuryWeeks === 0) {
+      const gAge = getGrowthAgeFactor(p);
+      const gap = p.potentialAbility - p.ovr;
+      const paMul = gap >= 12 ? 1.3 : gap >= 5 ? 0.9 : gap >= 1 ? 0.45 : gap > -0.2 ? 0.03 : 0;
+      const actMul = info.minutes >= 60 ? 1.5 : 1.0;
+      const ratMul = info.rating >= 8.0 ? 1.35 : info.rating >= 7.0 ? 1.15 : info.rating >= 6.0 ? 1.0 : 0.85;
+      const profMul = 0.8 + p.professionalism * 0.04;
+      const pt = 24.0 * 0.35 * gAge * paMul * actMul * ratMul * facMul * profMul;
+      const wMap = weightsCache[p.mainPosition];
+      for (const [k, w] of Object.entries(wMap)) {
+        const ak = k as AttributeKey;
+        p.attributeExp[ak] += pt * 0.7 * (w || 0) * 3.5;
+      }
+      const focusKeys = INDIVIDUAL_FOCUS_LIST[p.trainingFocus]?.keys || [];
+      if (focusKeys.length > 0) {
+        for (const ak of focusKeys) {
+          p.attributeExp[ak] += ((pt * 0.3) / focusKeys.length) * 2.2;
+        }
+      }
+      for (const k of ATTR_KEYS) {
+        while (p.attributeExp[k] >= 100) {
+          p.attributeExp[k] -= 100;
+          p.attributes[k] = Math.min(99, p.attributes[k] + 1);
+        }
+        p.attributeExp[k] = Math.round(p.attributeExp[k] * 10) / 10;
+      }
+      p.ovr = calcOVR(p.attributes, p.mainPosition);
+    }
+  }
+}
+
 /** CPUクラブ補充用の適正バランス選手を生成（ディビジョン格・固有背番号・明示的forcePA・国際比率） */
 export function generateCpuReplacementPlayer(
   club: Club,
   pos: Position,
   existingClubPlayers: Player[]
 ): Player {
-  const tierOvr = club.division === 'D1' ? clamp(club.baseOvr, 74, 85) : clamp(club.baseOvr, 65, 73);
+  const tierOvr =
+    club.division === 'INTL'
+      ? clamp(club.baseOvr, 79, 86)
+      : club.division === 'D1'
+      ? clamp(club.baseOvr, 74, 85)
+      : club.division === 'D2'
+      ? clamp(club.baseOvr, 65, 73)
+      : clamp(club.baseOvr, 58, 65);
   const isYouthRegen = Math.random() < 0.7;
   const age = isYouthRegen
     ? 18 + Math.floor(Math.random() * 3)
     : 21 + Math.floor(Math.random() * 4);
   const targetOVR = isYouthRegen
-    ? clamp(Math.round(tierOvr - 6 + Math.random() * 4), 54, 76)
-    : clamp(Math.round(tierOvr - 2 + Math.random() * 3), 58, 82);
+    ? clamp(Math.round(tierOvr - 6 + Math.random() * 4), 50, 80)
+    : clamp(Math.round(tierOvr - 2 + Math.random() * 3), 53, 86);
   const wkBonus = Math.random() < 0.06 ? 5 : 0;
   const forcePA = clamp(
     Math.round(tierOvr + randGauss(1.0, 4.2) + wkBonus),
-    Math.max(targetOVR + 2, 60),
-    Math.min(94, Math.round(tierOvr + 12))
+    Math.max(targetOVR + 2, 56),
+    Math.min(95, Math.round(tierOvr + 12))
   );
-  const engProb = club.division === 'D1' ? 0.45 : 0.65;
-  const region: Region =
-    Math.random() < engProb ? 'ENG' : pick(['WEU', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']);
+  let region: Region;
+  if (club.division === 'INTL') {
+    const r = Math.random();
+    region = r < 0.55 ? 'WEU' : r < 0.75 ? 'SAM' : r < 0.85 ? 'EEU' : r < 0.95 ? 'AFR' : 'EAS';
+  } else {
+    const engProb = club.division === 'D1' ? 0.45 : club.division === 'D2' ? 0.65 : 0.82;
+    region = Math.random() < engProb ? 'ENG' : pick(['WEU', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']);
+  }
   const number = assignUniqueSquadNumber(existingClubPlayers, 26);
   return generatePlayer({
     clubId: club.id,
@@ -353,19 +425,15 @@ export function generateCpuReplacementPlayer(
     age,
     region,
     forcePA,
+    forceHomegrown: club.division === 'INTL' ? false : undefined,
   });
 }
 
-/** 師弟関係の整合性を検証し、退団・引退・レンタル・年齢不適合・重複・上限超過を除去する（同時に全選手スキルを正規化） */
+/** 師弟関係の整合性を検証し、退団・引退・レンタル・年齢不適合・重複・上限超過を除去する（純粋処理） */
 export function sanitizeMentoringPairs(
   club: Club,
   players: Record<string, Player>
 ): Club['mentoringPairs'] {
-  for (const p of Object.values(players)) {
-    if (p && Array.isArray(p.skills)) {
-      p.skills = normalizeSkills(p.skills);
-    }
-  }
   const seenIds = new Set<string>();
   const seenMentors = new Set<string>();
   const seenMentees = new Set<string>();

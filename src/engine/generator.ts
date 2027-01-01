@@ -2,6 +2,7 @@
 import {
   ATTR_KEYS,
   CLUB_MASTERS,
+  INTL_CLUB_MASTERS,
   type ClubMaster,
   DECLINE_MULT,
   FORMATIONS,
@@ -433,7 +434,118 @@ export function generateYouthBatch(clubId: string, youthLv: number): Player[] {
   return list;
 }
 
-/** 全24クラブ＋600名の初期データを生成（カスタム新クラブ対応） */
+const POS_PLAN_25: Position[] = [
+  // 主力帯 (0..12: 13名)
+  'GK', 'CB', 'CB', 'SB', 'SB', 'DMF', 'CMF', 'CMF', 'OMF', 'WG', 'WG', 'CF', 'CF',
+  // ローテ帯 (13..18: 6名)
+  'GK', 'CB', 'WB', 'DMF', 'SM', 'CF',
+  // 若手帯 (19..24: 6名)
+  'GK', 'CB', 'SB', 'CMF', 'OMF', 'CF',
+];
+
+const POS_PLAN_22: Position[] = [
+  // 主力帯 (0..12: 13名)
+  'GK', 'CB', 'CB', 'SB', 'SB', 'DMF', 'CMF', 'CMF', 'OMF', 'WG', 'WG', 'CF', 'CF',
+  // ローテ・控え帯 (13..21: 9名)
+  'GK', 'CB', 'SB', 'DMF', 'CMF', 'SM', 'OMF', 'WG', 'CF',
+];
+
+const ENG_SLOTS = new Set([0, 2, 3, 5, 7, 10, 12, 14, 17, 19, 21, 24]);
+
+/** ClubMasterからクラブと選手スカッドを生成（初期生成・旧セーブマイグレーション共用） */
+export function createClubAndSquadFromMaster(
+  m: ClubMaster,
+  squadSize: 25 | 22 = m.division === 'INTL' ? 22 : 25
+): { club: Club; players: Player[] } {
+  const isIntl = m.division === 'INTL';
+  const plan = squadSize === 22 ? POS_PLAN_22 : POS_PLAN_25;
+  const regWeights: Region[] =
+    isIntl
+      ? ['WEU', 'WEU', 'WEU', 'WEU', 'WEU', 'WEU', 'SAM', 'SAM', 'EEU', 'AFR', 'EAS']
+      : m.division === 'D1'
+      ? ['ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'WEU', 'WEU', 'WEU', 'SAM', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']
+      : m.division === 'D2'
+      ? ['ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'WEU', 'EEU', 'SAM', 'AFR', 'EAS']
+      : ['ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'WEU', 'EEU', 'AFR'];
+
+  const clubSquad: Player[] = plan.map((pos, idx) => {
+    const isStarter = idx < 13;
+    const isYouth = idx >= 19;
+    const age = isYouth
+      ? 17 + Math.floor(Math.random() * 4)
+      : isStarter
+      ? 22 + Math.floor(Math.random() * 11)
+      : 20 + Math.floor(Math.random() * 11);
+    const ovrOff = isStarter ? randGauss(0.8, 1.8) : isYouth ? randGauss(-7.0, 2.2) : randGauss(-2.5, 1.6);
+    const targetOVR = clamp(Math.round(m.baseOvr + ovrOff), isIntl ? 70 : 50, 91);
+    const forcePA = isYouth
+      ? clamp(Math.round(m.baseOvr + randGauss(1.5, 4.2)), Math.max(targetOVR + 3, 58), Math.min(94, Math.round(m.baseOvr + 11)))
+      : undefined;
+    const region: Region = !isIntl && (ENG_SLOTS.has(idx) || (m.division === 'D3' && Math.random() < 0.8))
+      ? 'ENG'
+      : pick(regWeights);
+    const p = generatePlayer({
+      clubId: m.id,
+      number: idx + 1,
+      mainPosition: pos,
+      targetOVR,
+      age,
+      region,
+      forcePA,
+      forceHomegrown: isIntl ? false : undefined,
+    });
+    if (isIntl) {
+      p.chemistry = 85 + Math.floor(Math.random() * 12);
+    }
+    return p;
+  });
+
+  const { lineupIds, benchIds } = autoPickLineup(clubSquad, m.defaultTactics.formation);
+  const facBase = isIntl
+    ? m.baseOvr >= 83.5 ? 5 : 4
+    : m.division === 'D1'
+    ? m.baseOvr >= 81 ? 4 : 3
+    : m.division === 'D2'
+    ? m.baseOvr >= 70.5 ? 2 : 1
+    : 1;
+
+  const club: Club = {
+    id: m.id,
+    name: m.name,
+    shortName: m.shortName,
+    regionName: m.regionName,
+    division: m.division,
+    country: m.country ?? 'イングランド',
+    homeRegion: m.homeRegion ?? 'ENG',
+    color: m.color,
+    accent: m.accent,
+    founded: m.founded,
+    stadium: m.stadium,
+    expectation: m.expectation,
+    history: m.history,
+    logo: m.logo,
+    isCustom: m.isCustom,
+    baseOvr: m.baseOvr,
+    desc: m.desc,
+    budgetEurM: m.budgetEurM,
+    tactics: {
+      ...m.defaultTactics,
+      lineupIds,
+      benchIds,
+    },
+    weeklyTraining: 'balanced',
+    facilities: {
+      trainingLv: facBase,
+      youthLv: facBase,
+      scoutLv: facBase,
+      stadiumLv: facBase,
+    },
+    mentoringPairs: [],
+  };
+  return { club, players: clubSquad };
+}
+
+/** 国内36クラブ（D1/D2/D3各12）＋海外強豪12クラブ＝計48クラブ・1,164名の初期データを生成 */
 export function createInitialClubsAndPlayers(customClub?: ClubMaster): {
   clubs: Record<string, Club>;
   players: Record<string, Player>;
@@ -441,91 +553,25 @@ export function createInitialClubsAndPlayers(customClub?: ClubMaster): {
   const clubs: Record<string, Club> = {};
   const players: Record<string, Player> = {};
 
-  const posPlan: Position[] = [
-    // 主力帯 (0..12: 13名)
-    'GK', 'CB', 'CB', 'SB', 'SB', 'DMF', 'CMF', 'CMF', 'OMF', 'WG', 'WG', 'CF', 'CF',
-    // ローテ帯 (13..18: 6名)
-    'GK', 'CB', 'WB', 'DMF', 'SM', 'CF',
-    // 若手帯 (19..24: 6名)
-    'GK', 'CB', 'SB', 'CMF', 'OMF', 'CF',
-  ];
-  const engSlots = new Set([0, 2, 3, 5, 7, 10, 12, 14, 17, 19, 21, 24]);
-
-  const masters = CLUB_MASTERS.map((m) => ({ ...m }));
+  const domesticMasters = CLUB_MASTERS.map((m) => ({ ...m }));
   if (customClub) {
-    const replaceId = customClub.division === 'D1' ? 'yros' : 'oxsc';
-    const idx = masters.findIndex((m) => m.id === replaceId);
-    if (idx >= 0) masters[idx] = { ...customClub };
-    else masters[masters.length - 1] = { ...customClub };
+    const replaceId =
+      customClub.division === 'D1' ? 'yros' : customClub.division === 'D2' ? 'oxsc' : 'carl';
+    const idx = domesticMasters.findIndex((m) => m.id === replaceId);
+    if (idx >= 0) domesticMasters[idx] = { ...customClub };
+    else domesticMasters[domesticMasters.length - 1] = { ...customClub };
   }
 
-  for (const m of masters) {
-    const regWeights: Region[] =
-      m.division === 'D1'
-        ? ['ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'WEU', 'WEU', 'WEU', 'SAM', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']
-        : ['ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'ENG', 'WEU', 'EEU', 'SAM', 'AFR', 'EAS'];
+  for (const m of domesticMasters) {
+    const res = createClubAndSquadFromMaster(m, 25);
+    clubs[res.club.id] = res.club;
+    for (const p of res.players) players[p.id] = p;
+  }
 
-    const clubSquad: Player[] = posPlan.map((pos, idx) => {
-      const isStarter = idx < 13;
-      const isYouth = idx >= 19;
-      const age = isYouth
-        ? 17 + Math.floor(Math.random() * 4)
-        : isStarter
-        ? 22 + Math.floor(Math.random() * 11)
-        : 20 + Math.floor(Math.random() * 11);
-      const ovrOff = isStarter ? randGauss(0.8, 1.8) : isYouth ? randGauss(-7.5, 2.2) : randGauss(-2.5, 1.6);
-      const targetOVR = clamp(Math.round(m.baseOvr + ovrOff), 54, 91);
-      const forcePA = isYouth
-        ? clamp(Math.round(m.baseOvr + randGauss(1.5, 4.2)), Math.max(targetOVR + 3, 60), Math.min(93, Math.round(m.baseOvr + 11)))
-        : undefined;
-      const region: Region = engSlots.has(idx) ? 'ENG' : pick(regWeights);
-      const p = generatePlayer({
-        clubId: m.id,
-        number: idx + 1,
-        mainPosition: pos,
-        targetOVR,
-        age,
-        region,
-        forcePA,
-      });
-      players[p.id] = p;
-      return p;
-    });
-
-    const { lineupIds, benchIds } = autoPickLineup(clubSquad, m.defaultTactics.formation);
-    const facBase = m.division === 'D1' ? (m.baseOvr >= 81 ? 4 : 3) : m.baseOvr >= 70.5 ? 2 : 1;
-
-    clubs[m.id] = {
-      id: m.id,
-      name: m.name,
-      shortName: m.shortName,
-      regionName: m.regionName,
-      division: m.division,
-      color: m.color,
-      accent: m.accent,
-      founded: m.founded,
-      stadium: m.stadium,
-      expectation: m.expectation,
-      history: m.history,
-      logo: m.logo,
-      isCustom: m.isCustom,
-      baseOvr: m.baseOvr,
-      desc: m.desc,
-      budgetEurM: m.budgetEurM,
-      tactics: {
-        ...m.defaultTactics,
-        lineupIds,
-        benchIds,
-      },
-      weeklyTraining: 'balanced',
-      facilities: {
-        trainingLv: facBase,
-        youthLv: facBase,
-        scoutLv: facBase,
-        stadiumLv: facBase,
-      },
-      mentoringPairs: [],
-    };
+  for (const m of INTL_CLUB_MASTERS) {
+    const res = createClubAndSquadFromMaster(m, 22);
+    clubs[res.club.id] = res.club;
+    for (const p of res.players) players[p.id] = p;
   }
 
   return { clubs, players };

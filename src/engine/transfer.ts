@@ -5,6 +5,8 @@ import { processWeeklyPlayerDevelopment } from './growth';
 import type {
   Club,
   ClubFacilities,
+  Division,
+  DomesticDivision,
   MarketCandidate,
   NewsItem,
   Player,
@@ -135,7 +137,7 @@ export function getScoutedOvrInfo(
 }
 
 /** スカウト網Lvに応じて全世界の移籍市場候補を生成 */
-export function generateTransferMarket(scoutLv: number, clubDiv: 'D1' | 'D2'): MarketCandidate[] {
+export function generateTransferMarket(scoutLv: number, clubDiv: DomesticDivision): MarketCandidate[] {
   const unlockedRegions = (Object.keys(REGION_UNLOCK_LV) as Region[]).filter(
     (r) => REGION_UNLOCK_LV[r] <= scoutLv
   );
@@ -154,12 +156,13 @@ export function generateTransferMarket(scoutLv: number, clubDiv: 'D1' | 'D2'): M
       : isVeteranMentor
       ? 29 + Math.floor(Math.random() * 5)
       : 22 + Math.floor(Math.random() * 8);
-    const baseOvr = clubDiv === 'D1' ? 74 : 67;
+    const baseOvr = clubDiv === 'D1' ? 74 : clubDiv === 'D2' ? 67 : 61;
+    const minOvr = clubDiv === 'D3' ? 52 : 58;
     const targetOVR = isStarSlot
-      ? clamp(Math.round(randGauss(baseOvr + 6, 2.5)), 70, 88)
+      ? clamp(Math.round(randGauss(baseOvr + 6, 2.5)), clubDiv === 'D3' ? 63 : 70, 88)
       : isVeteranMentor
-      ? clamp(Math.round(randGauss(baseOvr + 3, 2.5)), 67, 83)
-      : clamp(Math.round(randGauss(isYoungGem ? baseOvr - 3 : baseOvr + 2, 4.5)), 58, 86);
+      ? clamp(Math.round(randGauss(baseOvr + 3, 2.5)), clubDiv === 'D3' ? 60 : 67, 83)
+      : clamp(Math.round(randGauss(isYoungGem ? baseOvr - 3 : baseOvr + 2, 4.5)), minOvr, 86);
     const forcePA = isYoungGem
       ? clamp(Math.round(targetOVR + 7 + Math.random() * 12), targetOVR + 4, 92)
       : undefined;
@@ -231,10 +234,27 @@ export function evaluateMarketNegotiation(
   return { outcome: 'rejected', finalPriceEurM: cand.askingEurM };
 }
 
+const DIVISION_TIER: Record<Division, number> = {
+  D3: 1,
+  D2: 2,
+  D1: 3,
+  INTL: 4,
+};
+
 /** 他クラブ所属選手の引き抜き想定移籍金を算出 */
 export function getRivalTransferFee(p: Player, sellerClub: Club, buyerClub: Club): number {
   const fair = estimateValueEurM(p);
-  const divMul = sellerClub.division === 'D1' && buyerClub.division === 'D2' ? 1.28 : sellerClub.division === 'D1' ? 1.18 : 1.10;
+  const gap = DIVISION_TIER[sellerClub.division] - DIVISION_TIER[buyerClub.division];
+  const divMul =
+    sellerClub.division === 'INTL'
+      ? Math.max(1.28, 1.24 + Math.max(0, gap) * 0.08)
+      : gap >= 2
+      ? 1.42
+      : gap === 1
+      ? 1.28
+      : sellerClub.division === 'D1'
+      ? 1.18
+      : 1.10;
   const symbolMul = p.skills.includes('クラブの象徴') ? 1.35 : 1.0;
   const youngMul = p.age <= 21 && p.potentialAbility >= 82 ? 1.18 : 1.0;
   return Math.max(0.8, Math.round(fair * divMul * symbolMul * youngMul * 10) / 10);
@@ -251,7 +271,8 @@ export function evaluateRivalTransferBid(opts: {
 }): { accepted: boolean; reason: string; expectedEurM: number } {
   const { player, sellerClub, buyerClub, sellerSquad, offerEurM, scoutLv } = opts;
   const expectedEurM = getRivalTransferFee(player, sellerClub, buyerClub);
-  if (sellerSquad.length <= 18) {
+  const minSquad = sellerClub.division === 'INTL' ? 17 : 18;
+  if (sellerSquad.length <= minSquad) {
     return { accepted: false, reason: `${sellerClub.name}は選手層が手薄なため放出を断りました。`, expectedEurM };
   }
   if (player.mainPosition === 'GK' && sellerSquad.filter((x) => x.mainPosition === 'GK').length <= 2) {
@@ -259,7 +280,15 @@ export function evaluateRivalTransferBid(opts: {
   }
   const ratio = offerEurM / Math.max(0.5, expectedEurM);
   const isSymbol = player.skills.includes('クラブの象徴');
-  const divGapPen = sellerClub.division === 'D1' && buyerClub.division === 'D2' ? -0.18 : 0.04;
+  const gap = DIVISION_TIER[sellerClub.division] - DIVISION_TIER[buyerClub.division];
+  const divGapPen =
+    sellerClub.division === 'INTL'
+      ? -0.14 - Math.max(0, gap - 1) * 0.10
+      : gap >= 2
+      ? -0.30
+      : gap === 1
+      ? -0.18
+      : 0.04;
   const chance = clamp(
     (ratio >= 1.14 ? 0.88 : ratio >= 1.0 ? 0.68 : ratio >= 0.9 ? 0.42 : 0.15) +
       (scoutLv - 1) * 0.04 +
@@ -297,22 +326,27 @@ export function maybeGenerateIncomingOffers(opts: {
   if (offers.length >= 3 || round < 4 || round > 20) return offers;
 
   const myClub = clubs[playerClubId];
+  const minYoungOvr = myClub.division === 'D3' ? 64 : myClub.division === 'D2' ? 70 : 78;
   const candidates = Object.values(players).filter(
     (p) =>
       p.clubId === playerClubId &&
       !p.isLoanedOut &&
       !offers.some((o) => o.playerId === p.id) &&
       !(p.skills.includes('クラブの象徴') && Math.random() < 0.75) &&
-      ((p.age <= 24 && p.ovr >= (myClub.division === 'D2' ? 70 : 78)) ||
+      ((p.age <= 24 && p.ovr >= minYoungOvr) ||
         (p.seasonApps >= 4 && p.seasonRatingSum / p.seasonApps >= 7.15))
   );
 
   if (candidates.length === 0 || Math.random() > 0.24) return offers;
 
   const target = pick(candidates);
-  const buyers = Object.values(clubs).filter(
-    (c) => c.id !== playerClubId && (c.division === 'D1' || c.budgetEurM > myClub.budgetEurM)
-  );
+  const myTier = DIVISION_TIER[myClub.division];
+  const buyers = Object.values(clubs).filter((c) => {
+    if (c.id === playerClubId) return false;
+    const cTier = DIVISION_TIER[c.division];
+    if (c.division === 'INTL') return myClub.division === 'D1' && target.ovr >= 78;
+    return cTier > myTier || (cTier === myTier && c.budgetEurM > myClub.budgetEurM);
+  });
   if (buyers.length === 0) return offers;
   const buyer = pick(buyers);
 

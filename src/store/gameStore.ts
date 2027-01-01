@@ -1,4 +1,10 @@
-import { REGION_CONFIG, REGION_UNLOCK_LV, formatMoney } from "../engine/constants";
+import {
+  CLUB_MASTERS,
+  INTL_CLUB_MASTERS,
+  REGION_CONFIG,
+  REGION_UNLOCK_LV,
+  formatMoney,
+} from "../engine/constants";
 import { create } from 'zustand';
 import {
   createInitialAcademySquad,
@@ -6,15 +12,31 @@ import {
   MAX_ACADEMY_PLAYERS,
 } from '../engine/academy';
 import {
+  getNextUserFixture,
+  initDomesticCup,
+  initInternationalCup,
+  MIDWEEK_SCHEDULE,
+  selectInitialIntlQualifiers,
+} from '../engine/competitions';
+import {
   assignUniqueSquadNumber,
   autoPickLineup,
+  createClubAndSquadFromMaster,
   estimateValueEurM,
   estimateWageEurM,
   nextId,
 } from '../engine/generator';
 import { sanitizeMentoringPairs } from '../engine/growth';
+import { simulateFixtureFast } from '../engine/match';
 import { normalizeSkills } from '../engine/skills';
-import { autoSimulateRounds, commitRoundResults, createNewGame, startNextSeason } from '../engine/season';
+import {
+  autoSimulateRounds,
+  commitRoundResults,
+  createNewGame,
+  generateDoubleRoundRobin,
+  resolveMidweekStage,
+  startNextSeason,
+} from '../engine/season';
 import {
   evaluateMarketNegotiation,
   evaluateRivalTransferBid,
@@ -25,6 +47,8 @@ import {
 import type {
   AcademyFocusType,
   ClubFacilities,
+  DomesticDivision,
+  Fixture,
   FormationName,
   GameState,
   IndividualFocusId,
@@ -186,8 +210,12 @@ function roundPlayerExp(exp: GameState['players'][string]['attributeExp']): Game
   return out;
 }
 
-/** v1セーブデータをv2構造へ安全マイグレーション（過去fixtures間引き・履歴上限・exp丸め・スキル移行・師弟浄化） */
-function migrateGameState(raw: GameState): GameState {
+function isLiveMatchInProgress(match: LiveMatchState | null): boolean {
+  return Boolean(match && match.minute > 0 && !match.finished);
+}
+
+/** v1/v2セーブデータをv3構造へ安全マイグレーション（D3・INTLクラブ追加・カップ/国際生成・過去fixtures間引き） */
+export function migrateGameState(raw: GameState): GameState {
   const sanitizedPlayers: GameState['players'] = {};
   for (const [pid, p] of Object.entries(raw.players || {})) {
     if (!p) continue;
@@ -205,9 +233,34 @@ function migrateGameState(raw: GameState): GameState {
   for (const [cid, c] of Object.entries(raw.clubs || {})) {
     sanitizedClubs[cid] = {
       ...c,
+      country: c.country ?? 'イングランド',
+      homeRegion: c.homeRegion ?? 'ENG',
       mentoringPairs: sanitizeMentoringPairs(c, sanitizedPlayers),
     };
   }
+
+  // v2以前からの移行：D3クラブ（12）が無ければ追加
+  let addedD3 = false;
+  if (!Object.values(sanitizedClubs).some((c) => c.division === 'D3')) {
+    addedD3 = true;
+    for (const m of CLUB_MASTERS.filter((cm) => cm.division === 'D3')) {
+      if (sanitizedClubs[m.id]) continue;
+      const res = createClubAndSquadFromMaster(m, 25);
+      sanitizedClubs[res.club.id] = res.club;
+      for (const p of res.players) sanitizedPlayers[p.id] = p;
+    }
+  }
+
+  // v2以前からの移行：海外強豪INTLクラブ（12）が無ければ追加
+  if (!Object.values(sanitizedClubs).some((c) => c.division === 'INTL')) {
+    for (const m of INTL_CLUB_MASTERS) {
+      if (sanitizedClubs[m.id]) continue;
+      const res = createClubAndSquadFromMaster(m, 22);
+      sanitizedClubs[res.club.id] = res.club;
+      for (const p of res.players) sanitizedPlayers[p.id] = p;
+    }
+  }
+
   const club = sanitizedClubs[raw.playerClubId];
   const validOffers = (raw.incomingOffers ?? []).filter((o) => {
     const target = sanitizedPlayers[o.playerId];
@@ -220,23 +273,101 @@ function migrateGameState(raw: GameState): GameState {
     seasonStartAttributes: p.seasonStartAttributes ?? { ...p.attributes },
     seasonStartPa: p.seasonStartPa ?? p.potentialAbility,
   });
+
   const rawFixtures = Array.isArray(raw.fixtures) ? raw.fixtures : [];
-  const curSeasonFx = rawFixtures.filter((f) => f.season === raw.season);
+  let fixtures: Fixture[] = (rawFixtures.filter((f) => f.season === raw.season).length > 0
+    ? rawFixtures.filter((f) => f.season === raw.season)
+    : rawFixtures
+  ).map((f) => ({
+    ...f,
+    competition: f.competition ?? 'league',
+  }));
+
+  // D3日程を新規追加した場合は経過済みの節を高速消化して整合させる
+  if (addedD3) {
+    const d3Ids = Object.values(sanitizedClubs).filter((c) => c.division === 'D3').map((c) => c.id);
+    const d3Fx = generateDoubleRoundRobin(raw.season, 'D3', d3Ids);
+    for (const fx of d3Fx) {
+      if (fx.round < raw.round) {
+        const sim = simulateFixtureFast(fx, sanitizedClubs, sanitizedPlayers);
+        fx.played = true;
+        fx.homeGoals = sim.hGoals;
+        fx.awayGoals = sim.aGoals;
+        fx.homeXg = Math.round(sim.hXg * 100) / 100;
+        fx.awayXg = Math.round(sim.aXg * 100) / 100;
+      }
+    }
+    fixtures = [...fixtures, ...d3Fx];
+  }
+
+  // 国内カップ戦・国際大会の補完と過去アンカー節の自動消化
+  let cupState = raw.cupState;
+  let intlState = raw.intlState;
+  let needsMidweekCatchup = false;
+  if (!cupState || cupState.season !== raw.season) {
+    const initCup = initDomesticCup(raw.season, sanitizedClubs);
+    cupState = initCup.cupState;
+    fixtures = [
+      ...fixtures.filter((f) => f.competition !== 'cup'),
+      ...initCup.fixtures,
+    ];
+    needsMidweekCatchup = true;
+  }
+  if (!intlState || intlState.season !== raw.season) {
+    const initIntl = initInternationalCup(
+      raw.season,
+      selectInitialIntlQualifiers(sanitizedClubs),
+      sanitizedClubs
+    );
+    intlState = initIntl.intlState;
+    fixtures = [
+      ...fixtures.filter((f) => f.competition !== 'intl'),
+      ...initIntl.fixtures,
+    ];
+    needsMidweekCatchup = true;
+  }
+
+  if (needsMidweekCatchup) {
+    const dummyNews: GameState['news'] = [];
+    for (const r of Object.keys(MIDWEEK_SCHEDULE).map(Number).sort((a, b) => a - b)) {
+      if (r >= raw.round) break;
+      const slot = MIDWEEK_SCHEDULE[r];
+      const resolved = resolveMidweekStage({
+        slot,
+        clubs: sanitizedClubs,
+        players: sanitizedPlayers,
+        fixtures,
+        cupState,
+        intlState,
+        season: raw.season,
+        playerClubId: raw.playerClubId,
+        newsOut: dummyNews,
+      });
+      cupState = resolved.cupState;
+      intlState = resolved.intlState;
+    }
+  }
+
+  const myDomDiv: DomesticDivision = club && club.division !== 'INTL' ? club.division : 'D1';
+
   return {
     ...raw,
     clubs: sanitizedClubs,
     players: sanitizedPlayers,
-    fixtures: curSeasonFx.length > 0 ? curSeasonFx : rawFixtures,
+    fixtures,
+    cupState,
+    intlState,
+    pendingEvent: raw.pendingEvent ?? null,
     news: (raw.news ?? []).slice(0, 80),
     archives: raw.archives ?? [],
-    version: 2,
+    version: 3,
     academyFocus: raw.academyFocus ?? 'balanced',
     academyPlayers: (raw.academyPlayers ?? (club ? createInitialAcademySquad(club) : [])).map(normPlayer),
     academyMissions: raw.academyMissions ?? [],
     academyProspects: (raw.academyProspects ?? []).map((ap) => ({ ...ap, player: normPlayer(ap.player) })),
     transferMarket: (
       raw.transferMarket ??
-      (club ? generateTransferMarket(club.facilities.scoutLv, club.division) : [])
+      (club ? generateTransferMarket(club.facilities.scoutLv, myDomDiv) : [])
     ).map((mc) => ({ ...mc, player: normPlayer(mc.player) })),
     incomingOffers: validOffers,
     freeScoutsLeft: raw.freeScoutsLeft ?? (club ? club.facilities.scoutLv : 1),
@@ -298,6 +429,21 @@ function parseAndMigrateRaw(raw: string | null): GameState | null {
   }
 }
 
+function restoreValidActiveMatch(g: GameState): LiveMatchState | null {
+  const storedMatch = loadActiveMatchStorage();
+  const curFx = getNextUserFixture(g);
+  const valid =
+    storedMatch &&
+    curFx &&
+    storedMatch.fixtureId === curFx.id &&
+    !curFx.played &&
+    storedMatch.minute > 0
+      ? storedMatch
+      : null;
+  if (!valid && storedMatch) saveActiveMatchStorage(null);
+  return valid;
+}
+
 function getInitialBootState(): {
   game: GameState | null;
   activeTab: NavTab;
@@ -325,16 +471,7 @@ function getInitialBootState(): {
   const savedTabRaw = loadActiveTabStorage();
   const activeTab: NavTab =
     savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
-  const storedMatch = loadActiveMatchStorage();
-  const curFx = savedGame.fixtures.find(
-    (f) =>
-      f.season === savedGame!.season &&
-      f.round === savedGame!.round &&
-      (f.homeClubId === savedGame!.playerClubId || f.awayClubId === savedGame!.playerClubId)
-  );
-  const activeMatch =
-    storedMatch && curFx && storedMatch.fixtureId === curFx.id && !curFx.played ? storedMatch : null;
-  if (!activeMatch && storedMatch) saveActiveMatchStorage(null);
+  const activeMatch = restoreValidActiveMatch(savedGame);
   return {
     game: savedGame,
     activeTab,
@@ -370,7 +507,6 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const idbRaw = await loadFromIndexedDb();
     const restored = parseAndMigrateRaw(idbRaw);
     if (!restored) return;
-    // localStorageへ再同期
     persistGame(restored);
     const summary = extractSummaryFromGame(restored);
     if (isExplicitTitleFlag()) {
@@ -380,12 +516,14 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const savedTabRaw = loadActiveTabStorage();
     const activeTab: NavTab =
       savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
+    const activeMatch = restoreValidActiveMatch(restored);
     set({
       game: restored,
       activeTab,
       selectedPlayerId: null,
       hasSavedGame: true,
       savedSummary: summary,
+      activeMatch,
     });
   },
 
@@ -411,15 +549,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
       if (!migrated) return false;
       setExplicitTitleFlag(false);
       persistGame(migrated);
-      const storedMatch = loadActiveMatchStorage();
-      const curFx = migrated.fixtures.find(
-        (f) =>
-          f.season === migrated.season &&
-          f.round === migrated.round &&
-          (f.homeClubId === migrated.playerClubId || f.awayClubId === migrated.playerClubId)
-      );
-      const activeMatch =
-        storedMatch && curFx && storedMatch.fixtureId === curFx.id && !curFx.played ? storedMatch : null;
+      const activeMatch = restoreValidActiveMatch(migrated);
       const savedTabRaw = loadActiveTabStorage();
       const activeTab: NavTab =
         savedTabRaw && VALID_TABS.includes(savedTabRaw as NavTab) ? (savedTabRaw as NavTab) : 'home';
@@ -486,7 +616,13 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const club = g.clubs[g.playerClubId];
     const nextGame = { ...g, clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, ...partial } } } };
     persistGame(nextGame);
-    set({ game: nextGame });
+    const curMatch = get().activeMatch;
+    if (curMatch && curMatch.minute === 0) {
+      saveActiveMatchStorage(null);
+      set({ game: nextGame, activeMatch: null });
+    } else {
+      set({ game: nextGame });
+    }
   },
 
   changeFormation: (formation) => {
@@ -500,7 +636,13 @@ export const useGameStore = create<StoreState>((set, get) => ({
       clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, formation, lineupIds, benchIds } } },
     };
     persistGame(nextGame);
-    set({ game: nextGame });
+    const curMatch = get().activeMatch;
+    if (curMatch && curMatch.minute === 0) {
+      saveActiveMatchStorage(null);
+      set({ game: nextGame, activeMatch: null });
+    } else {
+      set({ game: nextGame });
+    }
   },
 
   applyTacticsPreset: (preset, applyFormationAndLineup) => {
@@ -508,6 +650,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!g) return;
     const club = g.clubs[g.playerClubId];
     const squad = Object.values(g.players).filter((p) => p.clubId === club.id);
+    const curMatch = get().activeMatch;
+    const clearMatch = Boolean(curMatch && curMatch.minute === 0);
+    if (clearMatch) saveActiveMatchStorage(null);
     if (applyFormationAndLineup) {
       const { lineupIds, benchIds } = autoPickLineup(squad, preset.formation);
       const nextGame = {
@@ -518,7 +663,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
         },
       };
       persistGame(nextGame);
-      set({ game: nextGame });
+      set(clearMatch ? { game: nextGame, activeMatch: null } : { game: nextGame });
     } else {
       const nextGame = {
         ...g,
@@ -538,7 +683,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
         },
       };
       persistGame(nextGame);
-      set({ game: nextGame });
+      set(clearMatch ? { game: nextGame, activeMatch: null } : { game: nextGame });
     }
   },
 
@@ -553,7 +698,13 @@ export const useGameStore = create<StoreState>((set, get) => ({
       clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, lineupIds, benchIds } } },
     };
     persistGame(nextGame);
-    set({ game: nextGame });
+    const curMatch = get().activeMatch;
+    if (curMatch && curMatch.minute === 0) {
+      saveActiveMatchStorage(null);
+      set({ game: nextGame, activeMatch: null });
+    } else {
+      set({ game: nextGame });
+    }
   },
 
   swapSquadPlayers: (idA, idB) => {
@@ -589,7 +740,13 @@ export const useGameStore = create<StoreState>((set, get) => ({
       clubs: { ...g.clubs, [club.id]: { ...club, tactics: { ...club.tactics, lineupIds: uniqLine, benchIds: uniqBench } } },
     };
     persistGame(nextGame);
-    set({ game: nextGame });
+    const curMatch = get().activeMatch;
+    if (curMatch && curMatch.minute === 0) {
+      saveActiveMatchStorage(null);
+      set({ game: nextGame, activeMatch: null });
+    } else {
+      set({ game: nextGame });
+    }
   },
 
   setWeeklyTraining: (t) => {
@@ -748,6 +905,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
   promoteAcademyPlayer: (academyPlayerId) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
     const target = g.academyPlayers.find((p) => p.id === academyPlayerId);
     if (!target) return { ok: false, error: '対象の選手が見つかりません。' };
     const clubPlayers = Object.values(g.players).filter((p) => p.clubId === g.playerClubId);
@@ -972,6 +1132,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
   buyMarketCandidate: (candidateId, overridePriceEurM) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
     const cand = g.transferMarket.find((c) => c.id === candidateId);
     if (!cand) return { ok: false, error: '選手が見つかりません。' };
     const club = g.clubs[g.playerClubId];
@@ -1026,12 +1189,13 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (club.budgetEurM < 0.8) {
       return { ok: false, error: `市場更新費（${formatMoney(0.8)}）が不足しています。` };
     }
+    const domDiv: DomesticDivision = club.division === 'INTL' ? 'D1' : club.division;
     const nextGame = {
       ...g,
       clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: Math.round((club.budgetEurM - 0.8) * 10) / 10 } },
       transferMarket: mergeMarketWithWatchlist(
         g.transferMarket,
-        generateTransferMarket(club.facilities.scoutLv, club.division)
+        generateTransferMarket(club.facilities.scoutLv, domDiv)
       ),
     };
     persistGame(nextGame);
@@ -1071,6 +1235,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
   offerClubPlayer: (playerId, offerEurM) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
     const target = g.players[playerId];
     if (!target || target.clubId === g.playerClubId) {
       return { ok: false, error: '対象の選手が見つかりません。' };
@@ -1151,6 +1318,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
   sendPlayerOnLoan: (playerId) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
     const p = g.players[playerId];
     if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '選手が見つかりません。' };
     if (p.age > 23) return { ok: false, error: 'レンタル武者修行は23歳以下の若手が対象です。' };
@@ -1208,6 +1378,10 @@ export const useGameStore = create<StoreState>((set, get) => ({
       return { ok: true };
     }
 
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
+
     const p = g.players[offer.playerId];
     if (!p || p.clubId !== g.playerClubId || p.isLoanedOut) return { ok: false, error: '対象の選手が見つかりません。' };
     const club = g.clubs[g.playerClubId];
@@ -1234,9 +1408,21 @@ export const useGameStore = create<StoreState>((set, get) => ({
       tactics: { ...club.tactics, lineupIds, benchIds },
       mentoringPairs: sanitizeMentoringPairs(club, nextPlayers),
     };
+    const nextClubs = { ...g.clubs, [club.id]: nextClub };
+    const buyerClub = g.clubs[offer.fromClubId];
+    if (buyerClub) {
+      const nextBuyerSquad = Object.values(nextPlayers).filter((x) => x.clubId === buyerClub.id && !x.isLoanedOut);
+      const buyerAuto = autoPickLineup(nextBuyerSquad, buyerClub.tactics.formation);
+      nextClubs[buyerClub.id] = {
+        ...buyerClub,
+        budgetEurM: Math.max(4, Math.round((buyerClub.budgetEurM - offer.offerEurM) * 10) / 10),
+        tactics: { ...buyerClub.tactics, lineupIds: buyerAuto.lineupIds, benchIds: buyerAuto.benchIds },
+      };
+    }
+
     const nextGame: GameState = {
       ...g,
-      clubs: { ...g.clubs, [club.id]: nextClub },
+      clubs: nextClubs,
       players: nextPlayers,
       incomingOffers: remainingOffers.filter((o) => o.playerId !== p.id),
       news: [
@@ -1259,6 +1445,9 @@ export const useGameStore = create<StoreState>((set, get) => ({
   sellOwnPlayerQuick: (playerId) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
+    if (isLiveMatchInProgress(get().activeMatch)) {
+      return { ok: false, error: '試合進行中は選手の移籍・昇格・レンタル操作を行えません。試合を終了してから実行してください。' };
+    }
     const p = g.players[playerId];
     if (!p || p.clubId !== g.playerClubId) return { ok: false, error: '選手が見つかりません。' };
     if (p.isLoanedOut) return { ok: false, error: 'レンタル修行中の選手は売却できません。' };
@@ -1315,11 +1504,12 @@ export const useGameStore = create<StoreState>((set, get) => ({
       scoutLv: 'スカウト網',
       stadiumLv: 'スタジアム・商業施設',
     };
+    const domDiv: DomesticDivision = club.division === 'INTL' ? 'D1' : club.division;
     const nextMarket =
       key === 'scoutLv'
         ? mergeMarketWithWatchlist(
             g.transferMarket,
-            generateTransferMarket(club.facilities.scoutLv, club.division),
+            generateTransferMarket(club.facilities.scoutLv, domDiv),
           )
         : g.transferMarket;
     const nextFreeScouts =
@@ -1360,7 +1550,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
 
   runAutoSim: (rounds) => {
     const g = get().game;
-    if (!g || g.round > 22) return;
+    if (!g || (g.round > 22 && !g.pendingEvent)) return;
     const nextGame = autoSimulateRounds(g, rounds);
     saveActiveTabStorage('home');
     saveActiveMatchStorage(null);

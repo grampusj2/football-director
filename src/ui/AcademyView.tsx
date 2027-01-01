@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Compass, GraduationCap, Sparkles, Star, TrendingUp, UserMinus } from 'lucide-react';
 import { MAX_ACADEMY_MISSIONS, MAX_ACADEMY_PLAYERS } from '../engine/academy';
 import {
@@ -41,6 +41,13 @@ export const AcademyView: React.FC = () => {
   const [style, setStyle] = useState<ScoutSearchStyle>('any');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmReleaseId, setConfirmReleaseId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   if (!game) return null;
   const club = game.clubs[game.playerClubId];
@@ -48,14 +55,22 @@ export const AcademyView: React.FC = () => {
   const scoutLv = club.facilities.scoutLv;
   const nextCost = getFacilityUpgradeCost(youthLv);
 
+  const allRegions = (Object.keys(REGION_UNLOCK_LV) as Region[]).sort(
+    (a, b) => REGION_UNLOCK_LV[a] - REGION_UNLOCK_LV[b] || REGION_CONFIG[a].scoutCostEurM - REGION_CONFIG[b].scoutCostEurM
+  );
+  const unlockedRegions = allRegions.filter((r) => REGION_UNLOCK_LV[r] <= scoutLv);
+  const activeRegion: Region = unlockedRegions.includes(region) ? region : unlockedRegions[0] || 'ENG';
+  const activeRegCfg = REGION_CONFIG[activeRegion];
+
   const flash = (type: 'ok' | 'err', text: string) => {
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
     setMsg({ type, text });
-    window.setTimeout(() => setMsg(null), 3500);
+    flashTimerRef.current = window.setTimeout(() => setMsg(null), 3500);
   };
 
   const handleDispatch = () => {
-    const res = dispatchAcademyScout(region, style);
-    if (res.ok) flash('ok', `${REGION_CONFIG[region].name}へアカデミースカウトを派遣しました！`);
+    const res = dispatchAcademyScout(activeRegion, style);
+    if (res.ok) flash('ok', `${REGION_CONFIG[activeRegion].name}へアカデミースカウトを派遣しました！`);
     else flash('err', res.error || '派遣できませんでした');
   };
 
@@ -64,13 +79,6 @@ export const AcademyView: React.FC = () => {
     if (res.ok) flash('ok', `アカデミー施設が Lv.${youthLv + 1} にアップグレードされました！`);
     else flash('err', res.error || '強化できませんでした');
   };
-
-  const allRegions = (Object.keys(REGION_UNLOCK_LV) as Region[]).sort(
-    (a, b) => REGION_UNLOCK_LV[a] - REGION_UNLOCK_LV[b] || REGION_CONFIG[a].scoutCostEurM - REGION_CONFIG[b].scoutCostEurM
-  );
-  const unlockedRegions = allRegions.filter((r) => REGION_UNLOCK_LV[r] <= scoutLv);
-  const activeRegion: Region = unlockedRegions.includes(region) ? region : unlockedRegions[0] || 'ENG';
-  const activeRegCfg = REGION_CONFIG[activeRegion];
 
   return (
     <div className="space-y-4 text-xs">
@@ -247,7 +255,7 @@ export const AcademyView: React.FC = () => {
           )}
         </div>
 
-        {/* 右7列：発掘レポート（霧付き候補） */}
+        {/* 右7列：発掘レポート（未判明候補） */}
         <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
           <div className="flex items-center justify-between pb-2 border-b border-slate-800">
             <h3 className="font-bold text-white flex items-center gap-1.5">

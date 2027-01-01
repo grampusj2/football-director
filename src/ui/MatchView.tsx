@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FastForward, Pause, Play, ArrowLeftRight, CheckCircle2, Flame, Shield, Scale, Film, Tv, X } from 'lucide-react';
+import { FastForward, Pause, Play, ArrowLeftRight, CheckCircle2, Flame, Shield, Scale, Film, Tv, X, Trophy } from 'lucide-react';
+import { getNextUserFixture } from '../engine/competitions';
 import {
   applyLiveTactics,
   createLiveMatch,
@@ -37,14 +38,7 @@ export const MatchView: React.FC = () => {
   watchModeRef.current = watchMode;
   autoSubRef.current = autoSub;
 
-  const fixture = game
-    ? game.fixtures.find(
-        (f) =>
-          f.season === game.season &&
-          f.round === game.round &&
-          (f.homeClubId === game.playerClubId || f.awayClubId === game.playerClubId)
-      )
-    : undefined;
+  const fixture = game ? getNextUserFixture(game) : undefined;
 
   const userSide: 'home' | 'away' =
     fixture && game && fixture.homeClubId === game.playerClubId ? 'home' : 'away';
@@ -55,21 +49,21 @@ export const MatchView: React.FC = () => {
     setRevealedClipId(clipId);
   }, []);
 
-  // 初回マウントまたは節が変わったときに試合状態を初期化（進行中の同節試合はストアから復元）
+  // 初回マウントまたは対象試合が変わったときに試合状態を初期化（進行中 minute > 0 のみストアから復元）
   useEffect(() => {
     if (!game || !fixture) return;
     const stored = useGameStore.getState().activeMatch;
-    if (stored && stored.fixtureId === fixture.id) {
+    if (stored && stored.fixtureId === fixture.id && stored.minute > 0) {
       matchRef.current = stored;
       // タブ復帰時に古いハイライト時刻がズレないようクリップをクリアして再開待機
       if (matchRef.current.activeHighlight) {
         matchRef.current.activeHighlight = null;
       }
       setTick((t) => t + 1);
-    } else if (!matchRef.current || matchRef.current.fixtureId !== fixture.id) {
+    } else if (!matchRef.current || matchRef.current.fixtureId !== fixture.id || matchRef.current.minute === 0) {
+      // 未開始(minute === 0)の場合は常に最新戦術・スタメンから再生成する
       const fresh = createLiveMatch(fixture, game.clubs, game.players);
       matchRef.current = fresh;
-      setActiveMatch(fresh);
       pausedAtMsRef.current = null;
       committedFixtureRef.current = null;
       setRunning(false);
@@ -81,7 +75,7 @@ export const MatchView: React.FC = () => {
     }
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
-      if (matchRef.current && committedFixtureRef.current !== matchRef.current.fixtureId) {
+      if (matchRef.current && matchRef.current.minute > 0 && committedFixtureRef.current !== matchRef.current.fixtureId) {
         setActiveMatch(matchRef.current);
       }
     };
@@ -144,7 +138,7 @@ export const MatchView: React.FC = () => {
         enableHighlights: true,
         highlightSpeedMul: hlMul,
       });
-      if (m.finished || m.minute % 5 === 0 || m.activeHighlight?.outcome === 'goal') {
+      if (m.finished || m.minute === 1 || m.minute % 5 === 0 || m.activeHighlight?.outcome === 'goal') {
         setActiveMatch(m);
       }
       setTick((t) => t + 1);
@@ -170,7 +164,7 @@ export const MatchView: React.FC = () => {
     };
   }, [running, setActiveMatch]);
 
-  if (!game || !fixture || !matchRef.current) {
+  if (!game || !fixture) {
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-3">
         <p className="text-slate-300 text-sm">今シーズンの全試合は終了しています。</p>
@@ -183,6 +177,9 @@ export const MatchView: React.FC = () => {
       </div>
     );
   }
+  if (!matchRef.current || matchRef.current.fixtureId !== fixture.id) {
+    return null;
+  }
 
   const M = matchRef.current;
   const userXI = userSide === 'home' ? M.hXI : M.aXI;
@@ -190,6 +187,22 @@ export const MatchView: React.FC = () => {
   const userSubsLeft = userSide === 'home' ? M.hSubsLeft : M.aSubsLeft;
   const userMentality: LiveMentality = (userSide === 'home' ? M.hMentality : M.aMentality) ?? 'balanced';
   const userPress: PressIntensity = (userSide === 'home' ? M.hTac : M.aTac).press;
+  const isET = Boolean(M.extraTime);
+  const compType = M.competition ?? 'league';
+  const compBadgeCls =
+    compType === 'intl'
+      ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
+      : compType === 'cup'
+      ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+  const homeClub = game.clubs[M.homeClubId];
+  const awayClub = game.clubs[M.awayClubId];
+  const homeSubLabel = M.neutralVenue
+    ? `${M.hTac.formation} (中立地${homeClub?.country ? `・${homeClub.country}` : ''})`
+    : `${M.hTac.formation} (HOME${homeClub?.country ? `・${homeClub.country}` : ''})`;
+  const awaySubLabel = M.neutralVenue
+    ? `${M.aTac.formation} (中立地${awayClub?.country ? `・${awayClub.country}` : ''})`
+    : `${M.aTac.formation} (AWAY${awayClub?.country ? `・${awayClub.country}` : ''})`;
 
   // ネタバレ防止：ゴールハイライト再生中でまだシュート到達前ならスコア・ログを1テンポ伏せる
   const activeClip = M.activeHighlight;
@@ -234,11 +247,13 @@ export const MatchView: React.FC = () => {
 
   const handleLiveMentality = (ment: LiveMentality) => {
     applyLiveTactics(M, userSide, { mentality: ment });
+    if (M.minute > 0) setActiveMatch(M);
     setTick((t) => t + 1);
   };
 
   const handleLivePress = (press: PressIntensity) => {
     applyLiveTactics(M, userSide, { press });
+    if (M.minute > 0) setActiveMatch(M);
     setTick((t) => t + 1);
   };
 
@@ -260,12 +275,36 @@ export const MatchView: React.FC = () => {
 
   const allPlayers = [...M.hXI, ...M.aXI, ...M.hSubbedOut, ...M.aSubbedOut];
   const mom = allPlayers.sort((a, b) => b.rating - a.rating)[0];
+  const winnerName =
+    M.winnerClubId === M.homeClubId
+      ? M.homeName
+      : M.winnerClubId === M.awayClubId
+      ? M.awayName
+      : null;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
       {/* 左7列：スコア＋勢い＋2Dピッチ＋ライブテロップ＋ノンストップ操作 */}
       <div className="lg:col-span-7 space-y-3">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+          {/* 大会種別・開催形式チップ */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pb-1">
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border font-bold text-[11px] ${compBadgeCls}`}>
+              {compType !== 'league' && <Trophy className="w-3 h-3" />}
+              {M.stageLabel || `${M.division} 第${M.round}節`}
+            </span>
+            {M.isKnockout && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-semibold">
+                一発勝負・延長PKあり
+              </span>
+            )}
+            {M.neutralVenue && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-semibold">
+                中立地開催
+              </span>
+            )}
+          </div>
+
           {/* スコアボード */}
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
             <div className="flex-1 min-w-0">
@@ -275,18 +314,27 @@ export const MatchView: React.FC = () => {
                   {M.homeName}
                 </span>
               </div>
-              <div className="text-slate-400 font-mono">{M.hTac.formation} (HOME)</div>
+              <div className="text-slate-400 font-mono">{homeSubLabel}</div>
             </div>
             <div className="text-center px-3 shrink-0">
               <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums tracking-wider text-white">
                 {dispHGoals} - {dispAGoals}
               </div>
+              {M.penalties && (
+                <div className="font-mono font-bold text-[11px] text-amber-300">
+                  PK {M.penalties.homeScore} - {M.penalties.awayScore}
+                </div>
+              )}
               <div className="font-mono font-bold text-emerald-400">
                 {M.finished
-                  ? 'FULL TIME'
+                  ? M.penalties
+                    ? 'FULL TIME (PK)'
+                    : isET
+                    ? 'FULL TIME (延長)'
+                    : 'FULL TIME'
                   : M.minute === 0
-                  ? `S${game.season} 第${M.round}節`
-                  : formatMatchMinute(M.minute)}
+                  ? M.stageLabel || `S${game.season} 第${M.round}節`
+                  : formatMatchMinute(M.minute, isET)}
               </div>
             </div>
             <div className="flex-1 min-w-0 text-right">
@@ -296,7 +344,7 @@ export const MatchView: React.FC = () => {
                 </span>
                 <span className="w-3 h-3 rounded-full shrink-0" style={{ background: M.awayColor }} />
               </div>
-              <div className="text-slate-400 font-mono">{M.aTac.formation} (AWAY)</div>
+              <div className="text-slate-400 font-mono">{awaySubLabel}</div>
             </div>
           </div>
 
@@ -330,7 +378,7 @@ export const MatchView: React.FC = () => {
           {/* テレビ中継風ライブ実況テロップ */}
           <div className="px-3 py-2 rounded-lg bg-slate-950/90 border border-slate-800 flex items-center gap-2 min-h-[34px]">
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold text-[10px] shrink-0">
-              {M.finished ? 'FT' : M.minute === 0 ? 'LIVE' : formatMatchMinute(M.minute)}
+              {M.finished ? 'FT' : M.minute === 0 ? 'LIVE' : formatMatchMinute(M.minute, isET)}
             </span>
             <span ref={captionRef} className="text-slate-100 font-medium truncate">
               {hidePendingOutcome && activeClip
@@ -464,24 +512,78 @@ export const MatchView: React.FC = () => {
                 </div>
               </>
             ) : (
-              <div className="w-full flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3">
-                <div className="text-slate-200">
-                  試合終了！ MOM: <b className="text-amber-300">{mom?.name}（{mom?.rating.toFixed(1)}）</b>
+              <div className="w-full space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3">
+                  <div className="text-slate-200 space-y-0.5">
+                    <div>
+                      試合終了！ MOM: <b className="text-amber-300">{mom?.name}（{mom?.rating.toFixed(1)}）</b>
+                    </div>
+                    {M.isKnockout && winnerName && (
+                      <div className="text-[11px] text-amber-200 font-semibold">
+                        勝者：{winnerName}
+                        {M.penalties
+                          ? `（PK ${M.penalties.homeScore} - ${M.penalties.awayScore}）`
+                          : isET
+                          ? '（延長戦決着）'
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (committedFixtureRef.current === M.fixtureId) return;
+                      committedFixtureRef.current = M.fixtureId;
+                      const finalMatch = structuredClone(M);
+                      finalMatch.activeHighlight = null;
+                      matchRef.current = null;
+                      finishRoundWithMatch(finalMatch);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {M.competition && M.competition !== 'league'
+                      ? '結果を確定してリーグ戦へ戻る →'
+                      : '結果を確定して次の週へ →'}
+                  </button>
                 </div>
-                <button
-                  onClick={() => {
-                    if (committedFixtureRef.current === M.fixtureId) return;
-                    committedFixtureRef.current = M.fixtureId;
-                    const finalMatch = structuredClone(M);
-                    finalMatch.activeHighlight = null;
-                    matchRef.current = null;
-                    finishRoundWithMatch(finalMatch);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  結果を確定して次の週へ →
-                </button>
+
+                {M.penalties && (
+                  <div className="bg-amber-500/10 border border-amber-400/40 rounded-lg p-3 space-y-2">
+                    <div className="flex items-center justify-between font-bold text-amber-200">
+                      <span>PK戦結果</span>
+                      <span className="font-mono text-sm">
+                        {M.homeName} {M.penalties.homeScore} - {M.penalties.awayScore} {M.awayName}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      {(['home', 'away'] as const).map((side) => {
+                        const kicks = M.penalties!.kicks.filter((k) => k.side === side);
+                        const teamName = side === 'home' ? M.homeName : M.awayName;
+                        const score = side === 'home' ? M.penalties!.homeScore : M.penalties!.awayScore;
+                        return (
+                          <div key={side} className="bg-slate-950/70 border border-slate-800 rounded p-2 space-y-1">
+                            <div className="flex items-center justify-between font-bold text-slate-200 border-b border-slate-800 pb-1">
+                              <span className="truncate">{teamName}</span>
+                              <span className="font-mono text-amber-300">{score}</span>
+                            </div>
+                            <div className="space-y-0.5 font-mono">
+                              {kicks.map((k, idx) => (
+                                <div key={`${side}-${k.round}-${idx}`} className="flex items-center justify-between gap-2">
+                                  <span className="text-slate-400">
+                                    {k.round}人目 <span className="font-sans text-slate-200">{k.takerName}</span>
+                                  </span>
+                                  <span className={k.scored ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                    {k.scored ? '○ 成功' : '× 失敗'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -635,6 +737,8 @@ export const MatchView: React.FC = () => {
                       ? 'bg-yellow-400 text-slate-950'
                       : l.type === 'sub'
                       ? 'bg-indigo-400 text-slate-950'
+                      : l.type === 'pk'
+                      ? 'bg-amber-500 text-slate-950'
                       : l.type === 'tackle'
                       ? 'bg-teal-500/80 text-slate-950'
                       : 'bg-slate-800 text-slate-300';
@@ -644,11 +748,13 @@ export const MatchView: React.FC = () => {
                       className={`flex items-start gap-2 p-2 rounded-lg border ${
                         l.type === 'goal'
                           ? 'bg-emerald-500/12 border-emerald-500/40'
+                          : l.type === 'pk'
+                          ? 'bg-amber-500/10 border-amber-500/40'
                           : 'bg-slate-950/70 border-slate-800/80'
                       }`}
                     >
                       <span className={`px-1.5 py-0.5 rounded font-mono font-bold shrink-0 ${badge}`}>
-                        {l.minuteText || formatMatchMinute(l.minute)}
+                        {l.minuteText || formatMatchMinute(l.minute, isET)}
                       </span>
                       <span className="text-slate-200 leading-snug">{l.text}</span>
                     </div>

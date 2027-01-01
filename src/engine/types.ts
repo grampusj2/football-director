@@ -1,6 +1,16 @@
 // コアゲームデータ型定義（UI非依存・純粋TypeScript）
 
-export type Division = 'D1' | 'D2';
+export type DomesticDivision = 'D1' | 'D2' | 'D3';
+export type Division = DomesticDivision | 'INTL';
+export type CompetitionType = 'league' | 'cup' | 'intl';
+export type CupStage = 'R1' | 'R32' | 'R16' | 'QF' | 'SF' | 'F';
+export type IntlStage = 'GS1' | 'GS2' | 'GS3' | 'QF' | 'SF' | 'F';
+
+export interface PendingMidweekEvent {
+  competition: 'cup' | 'intl';
+  stage: CupStage | IntlStage;
+  anchorRound: number;
+}
 
 export type Position =
   | 'GK'
@@ -179,6 +189,8 @@ export interface Club {
   shortName: string;
   regionName: string;
   division: Division;
+  country?: string;
+  homeRegion?: Region;
   color: string;
   accent?: string;
   founded?: number;
@@ -207,6 +219,7 @@ export type MatchEventType =
   | 'setpiece'
   | 'tackle'
   | 'card'
+  | 'pk'
   | 'sub'
   | 'ft';
 
@@ -297,10 +310,29 @@ export interface HighlightClip {
   banner?: MatchBanner | null;
 }
 
+export interface PenaltyKickRecord {
+  side: 'home' | 'away';
+  takerName: string;
+  scored: boolean;
+  round: number;
+}
+
 export interface LiveMatchState {
   fixtureId: string;
   division: Division;
   round: number;
+  competition?: CompetitionType;
+  stageLabel?: string;
+  isKnockout?: boolean;
+  neutralVenue?: boolean;
+  extraTime?: boolean;
+  addedTimeET?: number;
+  penalties?: {
+    homeScore: number;
+    awayScore: number;
+    kicks: PenaltyKickRecord[];
+  } | null;
+  winnerClubId?: string;
   homeClubId: string;
   awayClubId: string;
   homeColor: string;
@@ -368,13 +400,22 @@ export interface LiveMatchState {
 export interface Fixture {
   id: string;
   season: number;
-  division: Division;
-  round: number; // 1〜22
+  competition?: CompetitionType;
+  division?: Division;
+  stage?: CupStage | IntlStage;
+  groupName?: 'A' | 'B' | 'C' | 'D';
+  round: number; // リーグ戦は1〜22、カップ/国際はアンカー節
   homeClubId: string;
   awayClubId: string;
   played: boolean;
+  isKnockout?: boolean;
+  neutralVenue?: boolean;
+  extraTime?: boolean;
   homeGoals?: number;
   awayGoals?: number;
+  homePenalties?: number;
+  awayPenalties?: number;
+  winnerClubId?: string;
   homeXg?: number;
   awayXg?: number;
 }
@@ -402,14 +443,51 @@ export interface NewsItem {
   detail: string;
 }
 
+export interface DomesticCupState {
+  season: number;
+  name: string;
+  byeClubIds: string[];
+  activeClubIds: string[];
+  currentStage: CupStage | 'DONE';
+  championId?: string;
+  championName?: string;
+  runnerUpId?: string;
+  runnerUpName?: string;
+}
+
+export interface IntlGroup {
+  name: 'A' | 'B' | 'C' | 'D';
+  clubIds: string[];
+}
+
+export interface InternationalCupState {
+  season: number;
+  name: string;
+  domesticQualifierIds: string[];
+  groups: IntlGroup[];
+  currentStage: IntlStage | 'DONE';
+  championId?: string;
+  championName?: string;
+  runnerUpId?: string;
+  runnerUpName?: string;
+}
+
 export interface SeasonArchive {
   season: number;
   d1ChampionId: string;
   d1ChampionName: string;
   d2ChampionId: string;
   d2ChampionName: string;
-  playerDivision: Division;
+  d3ChampionId?: string;
+  d3ChampionName?: string;
+  cupChampionId?: string;
+  cupChampionName?: string;
+  intlChampionId?: string;
+  intlChampionName?: string;
+  playerDivision: DomesticDivision;
   playerRank: number;
+  playerCupResult?: string;
+  playerIntlResult?: string;
   topScorerName: string;
   topScorerGoals: number;
 }
@@ -488,6 +566,10 @@ export interface GameState {
   news: NewsItem[];
   archives: SeasonArchive[];
   currentRoundPlayed: boolean;
+  /** 国内カップ戦・国際大会の進行管理 */
+  cupState: DomesticCupState;
+  intlState: InternationalCupState;
+  pendingEvent: PendingMidweekEvent | null;
   /** オフシーズン追加昇格候補（レガシー互換＋追加枠） */
   youthCandidates: Player[];
   /** 常設U-18アカデミー関連 */

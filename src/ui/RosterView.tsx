@@ -110,9 +110,14 @@ export const RosterView: React.FC = () => {
       const { p, isAc } = entry;
       const s = calcSixStats(p);
       const paExact = !isAc || (p.scoutReveal || 0) >= 3;
+      const paRev = p.scoutReveal || 0;
+      const paRankScore = (pa: number) => {
+        const r = getPaRank(pa);
+        return r === 'S' ? 88 : r === 'A' ? 82 : r === 'B' ? 76 : r === 'C' ? 70 : 62;
+      };
       switch (sort) {
         case 'pa':
-          return paExact ? p.potentialAbility : p.potentialAbility - 10;
+          return paExact ? p.potentialAbility : isAc && paRev >= 2 ? paRankScore(p.potentialAbility) - 0.5 : -1;
         case 'gap':
           return paExact ? Math.max(0, p.potentialAbility - p.ovr) : -1;
         case 'age':

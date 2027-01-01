@@ -1,5 +1,5 @@
 import { formatMoney, GROWTH_TYPE_LABELS } from '../engine/constants';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -134,9 +134,21 @@ export const TransferView: React.FC = () => {
 
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   const club = game ? game.clubs[game.playerClubId] : null;
   const freeScoutsLeft = game && club ? (game.freeScoutsLeft ?? club.facilities.scoutLv) : 0;
+
+  const estSortOvr = (p: Parameters<typeof getScoutedOvrInfo>[0], lv: number) => {
+    const info = getScoutedOvrInfo(p, lv);
+    return info.exact ? info.ovr : (info.min + info.max) / 2;
+  };
 
   const filteredMarket = useMemo(() => {
     if (!game) return [];
@@ -151,21 +163,23 @@ export const TransferView: React.FC = () => {
     });
     return [...base].sort((a, b) => {
       if (a.watchlisted !== b.watchlisted) return a.watchlisted ? -1 : 1;
+      const ovrA = estSortOvr(a.player, a.scoutLevel);
+      const ovrB = estSortOvr(b.player, b.scoutLevel);
       switch (marketSort) {
         case 'price_asc':
           return a.askingEurM - b.askingEurM;
         case 'price_desc':
           return b.askingEurM - a.askingEurM;
         case 'age_asc':
-          return a.player.age - b.player.age || b.player.ovr - a.player.ovr;
+          return a.player.age - b.player.age || ovrB - ovrA;
         case 'bargain': {
           const rA = a.scoutLevel >= 2 ? a.askingEurM / Math.max(0.5, estimateValueEurM(a.player)) : 99;
           const rB = b.scoutLevel >= 2 ? b.askingEurM / Math.max(0.5, estimateValueEurM(b.player)) : 99;
-          return rA - rB || b.player.ovr - a.player.ovr;
+          return rA - rB || ovrB - ovrA;
         }
         case 'ovr':
         default:
-          return b.player.ovr - a.player.ovr;
+          return ovrB - ovrA;
       }
     });
   }, [game, regionFilter, posFilter, ageFilter, rareOnly, watchOnly, marketSort]);
@@ -190,16 +204,20 @@ export const TransferView: React.FC = () => {
     return list.sort((a, b) => {
       const scA = game.clubs[a.clubId];
       const scB = game.clubs[b.clubId];
+      const lvA = game.clubScoutLevels?.[a.id] ?? baseLv;
+      const lvB = game.clubScoutLevels?.[b.id] ?? baseLv;
+      const ovrA = estSortOvr(a, lvA);
+      const ovrB = estSortOvr(b, lvB);
       switch (rivalSort) {
         case 'age_asc':
-          return a.age - b.age || b.ovr - a.ovr;
+          return a.age - b.age || ovrB - ovrA;
         case 'goals':
-          return b.seasonGoals - a.seasonGoals || b.seasonAssists - a.seasonAssists || b.ovr - a.ovr;
+          return b.seasonGoals - a.seasonGoals || b.seasonAssists - a.seasonAssists || ovrB - ovrA;
         case 'fee_asc':
           return (scA ? getRivalTransferFee(a, scA, club) : 999) - (scB ? getRivalTransferFee(b, scB, club) : 999);
         case 'ovr':
         default:
-          return b.ovr - a.ovr;
+          return ovrB - ovrA;
       }
     });
   }, [game, club, rivalQuery, rivalDiv, rivalPos, rivalAge, rivalRareOnly, rivalScoutedOnly, rivalSort]);
@@ -212,7 +230,11 @@ export const TransferView: React.FC = () => {
 
   const flash = (type: 'ok' | 'err', text: string) => {
     setMsg({ type, text });
-    window.setTimeout(() => setMsg(null), 4000);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      setMsg(null);
+      flashTimerRef.current = null;
+    }, 4000);
   };
 
   const watchCount = game.transferMarket.filter((c) => c.watchlisted).length;
@@ -371,7 +393,7 @@ export const TransferView: React.FC = () => {
                 }`}
               >
                 <Users className="w-3.5 h-3.5" />
-                リーグ内選手検索（他クラブ引き抜き）
+                他クラブ選手検索（国内・海外強豪）
               </button>
             </div>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-200 font-mono font-bold">
@@ -670,10 +692,10 @@ export const TransferView: React.FC = () => {
         ) : (
           <>
             <p className="text-slate-400">
-              リーグ内の他23クラブ所属選手を検索し、スカウト調査や直接引き抜きオファーを行えます。レアスキル持ちや活躍中の若手を狙いましょう（クラブの象徴持ちや選手層が薄いクラブは断られやすくなります）。
+              国内外の他47クラブ（国内D1〜D3・海外強豪）の所属選手を検索し、スカウト調査や直接引き抜きオファーを行えます。レアスキル持ちや活躍中の若手を狙いましょう（クラブの象徴持ちや選手層が薄いクラブは断られやすくなります）。
             </p>
 
-            {/* リーグ内検索バー */}
+            {/* 他クラブ検索バー */}
             <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -690,9 +712,11 @@ export const TransferView: React.FC = () => {
                 onChange={(e) => setRivalDiv(e.target.value as 'ALL' | Division)}
                 className="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-slate-200"
               >
-                <option value="ALL">D1・D2 すべて</option>
-                <option value="D1">1部（D1）のみ</option>
-                <option value="D2">2部（D2）のみ</option>
+                <option value="ALL">国内・海外すべて</option>
+                <option value="D1">国内1部（D1）</option>
+                <option value="D2">国内2部（D2）</option>
+                <option value="D3">国内3部（D3）</option>
+                <option value="INTL">海外強豪（INTL）</option>
               </select>
               <div className="inline-flex rounded-md bg-slate-900 border border-slate-800 p-0.5 gap-0.5">
                 {(['ALL', 'GK', 'DF', 'MF', 'FW'] as PosFilter[]).map((pf) => (
@@ -794,7 +818,9 @@ export const TransferView: React.FC = () => {
                         <span className="inline-flex items-center gap-1.5">
                           <span className="w-2 h-2 rounded-full" style={{ background: sc?.color }} />
                           <span className="text-slate-200">{sc?.name}</span>
-                          <span className="font-mono text-[10px] text-slate-500">({sc?.division})</span>
+                          <span className="font-mono text-[10px] text-slate-500">
+                            ({sc?.division === 'INTL' ? sc.country ?? '海外強豪' : sc?.division})
+                          </span>
                         </span>
                       </td>
                       <td className="py-2 px-1.5 font-mono whitespace-nowrap">

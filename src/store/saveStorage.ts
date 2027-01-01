@@ -1,4 +1,5 @@
 // ブラウザ永続化ユーティリティ（localStorage + IndexedDB二重保存 + 進行中試合・タブ復元）
+import { getPendingEventLabel } from '../engine/competitions';
 import type { GameState, LiveMatchState } from '../engine/types';
 
 export const STORAGE_KEY = 'football_director_save_v1';
@@ -15,6 +16,7 @@ export interface SavedCareerSummary {
   division: string;
   season: number;
   round: number;
+  pendingLabel?: string;
 }
 
 function openIdb(): Promise<IDBDatabase | null> {
@@ -162,6 +164,7 @@ export function extractSummaryFromGame(g: GameState | null | undefined): SavedCa
     division: club.division,
     season: g.season || 1,
     round: g.round || 1,
+    pendingLabel: g.pendingEvent ? getPendingEventLabel(g.pendingEvent) : undefined,
   };
 }
 

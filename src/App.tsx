@@ -11,6 +11,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { getPendingEventLabel } from './engine/competitions';
 import { type NavTab, useGameStore } from './store/gameStore';
 import { saveActiveMatchStorage } from './store/saveStorage';
 import { AcademyView } from './ui/AcademyView';
@@ -49,16 +50,22 @@ export const App: React.FC = () => {
   const myClub = game.clubs[game.playerClubId];
   const prospectCount = game.academyProspects.length;
   const offerCount = game.incomingOffers.length;
+  const hasMidweek = Boolean(game.pendingEvent);
+  const progressText = game.pendingEvent
+    ? getPendingEventLabel(game.pendingEvent)
+    : game.round <= 22
+    ? `第${game.round}節`
+    : 'オフシーズン';
 
-  const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number; badgeColor?: string }[] = [
+  const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number; badgeColor?: string; dot?: boolean }[] = [
     { id: 'home', label: 'ホーム', icon: <Home className="w-4 h-4" /> },
     { id: 'squad', label: '戦術・編成', icon: <Shield className="w-4 h-4" /> },
     { id: 'roster', label: '選手一覧', icon: <Users className="w-4 h-4" /> },
     { id: 'training', label: '育成・練習', icon: <Dumbbell className="w-4 h-4" /> },
     { id: 'academy', label: 'アカデミー', icon: <GraduationCap className="w-4 h-4" />, badge: prospectCount, badgeColor: 'bg-emerald-500 text-slate-950' },
     { id: 'transfer', label: '移籍・経営', icon: <Briefcase className="w-4 h-4" />, badge: offerCount, badgeColor: 'bg-amber-400 text-slate-950' },
-    { id: 'league', label: '順位・記録', icon: <Trophy className="w-4 h-4" /> },
-    { id: 'match', label: '試合へ', icon: <PlayCircle className="w-4 h-4" /> },
+    { id: 'league', label: '大会・順位', icon: <Trophy className="w-4 h-4" /> },
+    { id: 'match', label: hasMidweek ? 'カップ戦へ' : '試合へ', icon: <PlayCircle className="w-4 h-4" />, dot: hasMidweek },
   ];
 
   return (
@@ -77,8 +84,9 @@ export const App: React.FC = () => {
             />
             <div className="min-w-0">
               <div className="font-bold text-sm text-white truncate">{myClub.name}</div>
-              <div className="text-xs font-mono text-slate-400">
-                Season {game.season} ／ {game.round <= 22 ? `第${game.round}節` : 'オフシーズン'}（{myClub.division}）
+              <div className="text-xs font-mono text-slate-400 truncate">
+                Season {game.season} ／{' '}
+                <span className={hasMidweek ? 'text-amber-300 font-semibold' : ''}>{progressText}</span>（{myClub.division}）
               </div>
             </div>
           </div>
@@ -94,10 +102,14 @@ export const App: React.FC = () => {
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
                     active
                       ? item.id === 'match'
-                        ? 'bg-emerald-500 text-slate-950'
+                        ? hasMidweek
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-emerald-500 text-slate-950'
                         : 'bg-slate-800 text-white border border-slate-700'
                       : item.id === 'match'
-                      ? 'text-emerald-400 hover:bg-emerald-500/15'
+                      ? hasMidweek
+                        ? 'text-amber-300 hover:bg-amber-500/15'
+                        : 'text-emerald-400 hover:bg-emerald-500/15'
                       : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
                   }`}
                 >
@@ -107,6 +119,8 @@ export const App: React.FC = () => {
                     <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-black ${item.badgeColor}`}>
                       {item.badge}
                     </span>
+                  ) : item.dot ? (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
                   ) : null}
                 </button>
               );
@@ -154,7 +168,7 @@ export const App: React.FC = () => {
               key={item.id}
               onClick={() => setActiveTab(item.id)}
               className={`relative flex-1 min-w-[60px] flex flex-col items-center justify-center py-2 text-[10px] font-medium cursor-pointer ${
-                active ? 'text-emerald-400' : 'text-slate-400'
+                active ? (item.dot ? 'text-amber-300' : 'text-emerald-400') : 'text-slate-400'
               }`}
             >
               {item.icon}
@@ -163,6 +177,8 @@ export const App: React.FC = () => {
                 <span className={`absolute top-1 right-2 px-1 rounded-full font-mono text-[9px] font-black ${item.badgeColor}`}>
                   {item.badge}
                 </span>
+              ) : item.dot ? (
+                <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-amber-400" />
               ) : null}
             </button>
           );

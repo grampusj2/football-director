@@ -12,5 +12,4 @@ coverage/
 *.map
 *.d.ts
 *.tsbuildinfo
-standalone/
 src/

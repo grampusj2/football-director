@@ -1,6 +1,7 @@
 import { formatMoney } from "../engine/constants";
 import React, { useState } from 'react';
-import { Calendar,
+import {
+  Calendar,
   ChevronRight,
   Download,
   FastForward,
@@ -12,9 +13,16 @@ import { Calendar,
   X,
   Zap,
 } from 'lucide-react';
+import {
+  getClubCupStatusLabel,
+  getClubIntlStatusLabel,
+  getFixtureStageLabel,
+  getNextUserFixture,
+} from '../engine/competitions';
 import { GROWTH_TYPE_LABELS, TEAM_TRAINING_LABELS } from '../engine/constants';
 import { computeStandings } from '../engine/season';
 import { getPaRank } from '../engine/transfer';
+import type { DomesticDivision } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 
 export const HomeView: React.FC = () => {
@@ -32,25 +40,23 @@ export const HomeView: React.FC = () => {
 
   if (!game) return null;
   const myClub = game.clubs[game.playerClubId];
+  const myDomDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
   const myPlayers = Object.values(game.players).filter((p) => p.clubId === myClub.id);
-  const standings = computeStandings(myClub.division, game.clubs, game.fixtures, game.season);
+  const standings = computeStandings(myDomDiv, game.clubs, game.fixtures, game.season);
   const myRowIdx = standings.findIndex((r) => r.clubId === myClub.id);
   const myRow = standings[myRowIdx];
-  const isSeasonEnd = game.round > 22;
+  const isSeasonEnd = game.round > 22 && !game.pendingEvent;
 
-  const nextFixture = !isSeasonEnd
-    ? game.fixtures.find(
-        (f) =>
-          f.season === game.season &&
-          f.round === game.round &&
-          (f.homeClubId === myClub.id || f.awayClubId === myClub.id)
-      )
-    : undefined;
-
+  const nextFixture = !isSeasonEnd ? getNextUserFixture(game) : undefined;
   const oppClub = nextFixture
     ? game.clubs[nextFixture.homeClubId === myClub.id ? nextFixture.awayClubId : nextFixture.homeClubId]
     : undefined;
   const isHome = nextFixture ? nextFixture.homeClubId === myClub.id : true;
+  const nextComp = nextFixture?.competition ?? 'league';
+  const nextCompLabel = nextFixture ? getFixtureStageLabel(nextFixture) : '';
+
+  const cupStatus = getClubCupStatusLabel(game, myClub.id);
+  const intlStatus = getClubIntlStatusLabel(game, myClub.id);
 
   const injuredCount = myPlayers.filter((p) => p.injuryWeeks > 0).length;
   const tiredCount = myPlayers.filter((p) => !p.isLoanedOut && p.fatigue > 70).length;
@@ -74,12 +80,26 @@ export const HomeView: React.FC = () => {
 
   const digest = game.lastAutoDigest;
 
+  const compBadgeCls =
+    nextComp === 'intl'
+      ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200'
+      : nextComp === 'cup'
+      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+      : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300';
+
+  const cardBorderCls =
+    nextComp === 'intl'
+      ? 'border-indigo-500/50'
+      : nextComp === 'cup'
+      ? 'border-amber-500/50'
+      : 'border-slate-800';
+
   return (
     <div className="space-y-4">
       {/* 上段ステータスカード */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-slate-400">現在順位（{myClub.division}）</div>
+          <div className="text-slate-400">現在順位（{myDomDiv}）</div>
           <div className="text-2xl font-black font-mono text-white mt-0.5">
             {myRowIdx + 1}位 <span className="text-sm font-normal text-slate-400">/ 12</span>
           </div>
@@ -88,29 +108,38 @@ export const HomeView: React.FC = () => {
           </div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-slate-400">トップ / アカデミー</div>
-          <div className="text-2xl font-black font-mono text-emerald-400 mt-0.5">OVR {avgOvr}</div>
-          <div className="text-slate-400 mt-1">
-            トップ{myPlayers.length}名 / U-18 {game.academyPlayers.length}名（負傷{injuredCount}・疲労{tiredCount}）
+          <div className="text-slate-400">国内カップ / 国際大会</div>
+          <div className="mt-1 space-y-1">
+            <button
+              onClick={() => setActiveTab('league')}
+              className="w-full flex items-center justify-between text-left hover:text-amber-300 cursor-pointer"
+            >
+              <span className="text-slate-400">ロイヤル杯</span>
+              <span className="font-bold text-amber-300 truncate ml-2">{cupStatus}</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('league')}
+              className="w-full flex items-center justify-between text-left hover:text-indigo-300 cursor-pointer"
+            >
+              <span className="text-slate-400">欧州杯</span>
+              <span className={`font-bold truncate ml-2 ${intlStatus === '不参加' ? 'text-slate-500' : 'text-indigo-300'}`}>
+                {intlStatus}
+              </span>
+            </button>
           </div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-slate-400">今週のチーム練習 / 施設</div>
-          <div className="text-base font-bold text-white mt-1">
-            {TEAM_TRAINING_LABELS[myClub.weeklyTraining].label}
+          <div className="text-slate-400">戦力 / 練習方針</div>
+          <div className="text-base font-bold text-emerald-400 mt-0.5 font-mono">
+            OVR {avgOvr} <span className="text-[11px] font-sans font-normal text-slate-400">（負傷{injuredCount}・疲労{tiredCount}）</span>
           </div>
           <div className="flex items-center gap-2 mt-1">
+            <span className="text-slate-200 truncate">{TEAM_TRAINING_LABELS[myClub.weeklyTraining].label}</span>
             <button
               onClick={() => setActiveTab('training')}
-              className="text-emerald-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+              className="text-emerald-400 hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
             >
               育成 <ChevronRight className="w-3 h-3" />
-            </button>
-            <button
-              onClick={() => setActiveTab('academy')}
-              className="text-sky-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-            >
-              アカデミー(Lv.{myClub.facilities.youthLv}) <ChevronRight className="w-3 h-3" />
             </button>
           </div>
         </div>
@@ -144,7 +173,7 @@ export const HomeView: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <div className="md:col-span-4 p-3 rounded-lg bg-slate-950/80 border border-slate-800 font-mono space-y-1">
-              <div className="text-slate-400 font-sans">期間成績</div>
+              <div className="text-slate-400 font-sans">期間成績（公式戦合算）</div>
               <div className="text-base font-black text-white">
                 {digest.won}勝 {digest.drawn}分 {digest.lost}敗
                 <span className="text-xs font-normal text-slate-400 ml-2">({digest.gf}得点 / {digest.ga}失点)</span>
@@ -192,21 +221,31 @@ export const HomeView: React.FC = () => {
 
       {/* 次戦カード ＋ 高速オート進行バー（シーズン進行中） */}
       {!isSeasonEnd && nextFixture && oppClub ? (
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className={`bg-slate-900 border ${cardBorderCls} rounded-xl p-4 sm:p-5 space-y-4`}>
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-400">
-                <Calendar className="w-4 h-4" />
-                <span>SEASON {game.season} — 第{game.round}節 / 全22節（{isHome ? 'HOME' : 'AWAY'}）</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border font-bold ${compBadgeCls}`}>
+                  <Calendar className="w-3.5 h-3.5" />
+                  {nextCompLabel}
+                </span>
+                <span className="text-slate-400">
+                  SEASON {game.season} ／ {nextFixture.neutralVenue ? '中立地開催' : isHome ? 'HOME' : 'AWAY'}
+                </span>
+                {nextFixture.isKnockout && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-200 font-sans font-bold text-[10px]">
+                    一発勝負（延長・PKあり）
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2.5 flex-wrap text-lg sm:text-xl font-black text-white">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded-full" style={{ background: isHome ? myClub.color : oppClub.color }} />
+                  <span className="w-3.5 h-3.5 rounded-full border border-white/20" style={{ background: isHome ? myClub.color : oppClub.color }} />
                   {isHome ? myClub.name : oppClub.name}
                 </span>
                 <span className="text-slate-500 text-sm">vs</span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded-full" style={{ background: isHome ? oppClub.color : myClub.color }} />
+                  <span className="w-3.5 h-3.5 rounded-full border border-white/20" style={{ background: isHome ? oppClub.color : myClub.color }} />
                   {isHome ? oppClub.name : myClub.name}
                 </span>
               </div>
@@ -216,7 +255,8 @@ export const HomeView: React.FC = () => {
                   const oppAvg = oppPs.length
                     ? (oppPs.reduce((s, p) => s + p.ovr, 0) / oppPs.length).toFixed(1)
                     : oppClub.baseOvr.toFixed(1);
-                  return `対戦相手：${oppClub.desc}（${oppClub.tactics.formation} ／ 平均OVR ${oppAvg}）`;
+                  const oppOrigin = oppClub.division === 'INTL' ? `${oppClub.country ?? '海外'}強豪` : oppClub.division;
+                  return `対戦相手（${oppOrigin}）：${oppClub.desc}（${oppClub.tactics.formation} ／ 平均OVR ${oppAvg}）`;
                 })()}
               </p>
             </div>
@@ -229,7 +269,13 @@ export const HomeView: React.FC = () => {
               </button>
               <button
                 onClick={() => setActiveTab('match')}
-                className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
+                className={`px-5 py-2.5 rounded-lg font-bold text-sm cursor-pointer text-slate-950 ${
+                  nextComp === 'intl'
+                    ? 'bg-indigo-400 hover:bg-indigo-300'
+                    : nextComp === 'cup'
+                    ? 'bg-amber-400 hover:bg-amber-300'
+                    : 'bg-emerald-500 hover:bg-emerald-400'
+                }`}
               >
                 試合開始 →
               </button>
@@ -247,19 +293,19 @@ export const HomeView: React.FC = () => {
                 onClick={() => runAutoSim(1)}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-500 hover:text-slate-950 border border-slate-700 font-semibold transition cursor-pointer"
               >
-                1節オート
+                1試合オート
               </button>
               <button
                 onClick={() => runAutoSim(5)}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-500 hover:text-slate-950 border border-slate-700 font-semibold transition cursor-pointer"
               >
-                5節まとめてオート
+                5試合オート
               </button>
               <button
-                onClick={() => runAutoSim(22)}
+                onClick={() => runAutoSim(45)}
                 className="px-3.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500 text-sky-300 hover:text-slate-950 border border-sky-500/40 font-bold transition cursor-pointer"
               >
-                シーズン終了まで一括オート（残{23 - game.round}節）
+                シーズン終了まで一括オート
               </button>
             </div>
             <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
@@ -283,15 +329,25 @@ export const HomeView: React.FC = () => {
                 <span>SEASON {game.season} FINISHED</span>
               </div>
               <h2 className="text-xl font-black text-white mt-0.5">
-                シーズン{game.season}終了！ 最終順位：{myClub.division} {myRowIdx + 1}位（勝点 {myRow?.points ?? 0}）
+                シーズン{game.season}終了！ 最終順位：{myDomDiv} {myRowIdx + 1}位（勝点 {myRow?.points ?? 0}）
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                {myClub.division === 'D2' && myRowIdx < 2
-                  ? '2位以内確定！来シーズンから1部（プレミア）へ自動昇格＆放映権料大幅増額！'
-                  : myClub.division === 'D1' && myRowIdx === 0
-                  ? 'D1リーグ優勝おめでとうございます！'
+                {myDomDiv === 'D3' && myRowIdx < 2
+                  ? '2位以内確定！来シーズンから2部（D2）へ自動昇格します。'
+                  : myDomDiv === 'D2' && myRowIdx < 2
+                  ? '2位以内確定！来シーズンから1部（D1・プレミア）へ自動昇格します。'
+                  : myDomDiv === 'D1' && myRowIdx === 0
+                  ? 'D1リーグ優勝おめでとうございます！来季の国際大会出場権も獲得しました。'
                   : '年次決算・昇降格・レンタル帰還を確認して次シーズンへ進みましょう。'}
               </p>
+              <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-200">
+                  ロイヤル杯：{game.cupState?.championName ? `王者 ${game.cupState.championName}` : cupStatus}（自クラブ：{cupStatus}）
+                </span>
+                <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/40 text-indigo-200">
+                  チャンピオンズ杯：{game.intlState?.championName ? `王者 ${game.intlState.championName}` : intlStatus}（自クラブ：{intlStatus}）
+                </span>
+              </div>
               {graduatingU18Count > 0 && (
                 <button
                   onClick={() => setActiveTab('academy')}
