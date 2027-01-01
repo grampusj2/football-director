@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Dices, Play, Sparkles, Star, Upload } from 'lucide-react';
 import {
+  ALL_CLUB_MASTERS,
   CLUB_LOGO_ICONS,
   CLUB_LOGO_PATTERNS,
   CLUB_LOGO_SHAPES,
-  CLUB_MASTERS,
   CLUB_PALETTES,
   type ClubMaster,
+  LEAGUE_CONFIGS,
+  LEAGUE_ORDER,
+  calcInitialReputation,
   formatMoney,
   generateRandomClubMaster,
 } from '../engine/constants';
-import type { DomesticDivision, Tactics } from '../engine/types';
+import type { DomesticDivision, LeagueId, Tactics } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 import { ClubLogo } from './ClubLogo';
 
@@ -31,32 +34,49 @@ const PRESS_JP: Record<Tactics['press'], string> = {
   low: 'リトリート',
 };
 
-type TitleMode = 'D1' | 'D2' | 'D3' | 'CUSTOM';
+type TitleMode = DomesticDivision | 'CUSTOM';
 
 export const TitleScreen: React.FC = () => {
   const { hasSavedGame, savedSummary, loadSavedCareer, startNewCareer, importSaveJson } = useGameStore();
+  const [leagueId, setLeagueId] = useState<LeagueId>('ENG');
   const [mode, setMode] = useState<TitleMode>('D3');
   const [clubIdx, setClubIdx] = useState(0);
   const [customDiv, setCustomDiv] = useState<DomesticDivision>('D3');
-  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D3'));
+  const [customClub, setCustomClub] = useState<ClubMaster>(() => generateRandomClubMaster('D3', 'ENG'));
   const [importError, setImportError] = useState<string | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [loadingSave, setLoadingSave] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
+  const lgCfg = LEAGUE_CONFIGS[leagueId];
   const isCustom = mode === 'CUSTOM';
-  const list = isCustom ? [] : CLUB_MASTERS.filter((c) => c.division === mode);
+  const activeDiv: DomesticDivision = !isCustom && lgCfg.divisions.includes(mode) ? mode : lgCfg.divisions[lgCfg.divisions.length - 1];
+  const list = isCustom ? [] : ALL_CLUB_MASTERS.filter((c) => c.leagueId === leagueId && c.division === activeDiv);
   const safeIdx = list.length ? ((clubIdx % list.length) + list.length) % list.length : 0;
   const sel: ClubMaster = isCustom ? customClub : list[safeIdx];
+
+  const selectLeague = (nextLg: LeagueId) => {
+    const nextCfg = LEAGUE_CONFIGS[nextLg];
+    setLeagueId(nextLg);
+    setClubIdx(0);
+    const fallbackDiv = nextCfg.divisions[nextCfg.divisions.length - 1];
+    if (mode !== 'CUSTOM' && !nextCfg.divisions.includes(mode)) {
+      setMode(fallbackDiv);
+    }
+    const nextCustomDiv = nextCfg.divisions.includes(customDiv) ? customDiv : fallbackDiv;
+    setCustomDiv(nextCustomDiv);
+    setCustomClub(generateRandomClubMaster(nextCustomDiv, nextLg));
+  };
 
   const stepClub = useCallback(
     (delta: number) => {
       if (mode === 'CUSTOM') return;
-      const len = CLUB_MASTERS.filter((c) => c.division === mode).length;
+      const len = ALL_CLUB_MASTERS.filter((c) => c.leagueId === leagueId && c.division === activeDiv).length;
       if (!len) return;
       setClubIdx((prev) => (((prev + delta) % len) + len) % len);
     },
-    [mode]
+    [mode, leagueId, activeDiv]
   );
 
   useEffect(() => {
@@ -103,6 +123,7 @@ export const TitleScreen: React.FC = () => {
       : sel.division === 'D2'
       ? sel.baseOvr >= 70.5 ? 2 : 1
       : 1;
+  const reputation = calcInitialReputation(sel);
   const ovrPct = Math.max(10, Math.min(100, Math.round(((sel.baseOvr - 56) / 30) * 100)));
   const budPct =
     sel.division === 'D1'
@@ -138,6 +159,7 @@ export const TitleScreen: React.FC = () => {
     if (isCustom) {
       const cleaned: ClubMaster = {
         ...customClub,
+        leagueId,
         name: customClub.name.trim() || 'オリジナルFC',
         shortName: (customClub.shortName || 'NEW').toUpperCase().slice(0, 3),
       };
@@ -153,6 +175,15 @@ export const TitleScreen: React.FC = () => {
       return;
     }
     executeStart();
+  };
+
+  const handleResume = async () => {
+    setLoadingSave(true);
+    try {
+      await loadSavedCareer();
+    } finally {
+      setLoadingSave(false);
+    }
   };
 
   return (
@@ -185,7 +216,7 @@ export const TitleScreen: React.FC = () => {
               <div className="text-[11px] font-bold text-emerald-300 tracking-wide">保存済みのキャリアがあります</div>
               <div className="text-sm sm:text-base font-black text-white truncate mt-0.5">
                 {savedSummary
-                  ? `${savedSummary.clubName}（${savedSummary.division}・Season ${savedSummary.season} ${
+                  ? `${savedSummary.clubName}（${savedSummary.leagueId ? `${LEAGUE_CONFIGS[savedSummary.leagueId].shortName}・` : ''}${savedSummary.division}・Season ${savedSummary.season} ${
                       savedSummary.pendingLabel
                         ? savedSummary.pendingLabel
                         : savedSummary.round <= 22
@@ -196,11 +227,14 @@ export const TitleScreen: React.FC = () => {
               </div>
             </div>
             <button
-              onClick={() => loadSavedCareer()}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm transition cursor-pointer shadow shrink-0"
+              disabled={loadingSave}
+              onClick={() => {
+                void handleResume();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-black text-sm transition cursor-pointer shadow shrink-0"
             >
               <Play className="w-4 h-4 fill-current" />
-              続きから再開する
+              {loadingSave ? '読込中...' : '続きから再開する'}
             </button>
           </div>
         )}
@@ -211,62 +245,72 @@ export const TitleScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 就任クラブ選択パネル（スマホ1画面一体型） */}
+        {/* 就任クラブ選択パネル（6リーグ・144クラブ） */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xl">
-          {/* 上部：1部 / 2部 / 3部 / 新クラブ創設 */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
-            <button
-              onClick={() => {
-                setMode('D1');
-                setClubIdx(0);
-              }}
-              className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
-                mode === 'D1'
+          {/* リーグ（国）切替タブ */}
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+            {LEAGUE_ORDER.map((lgId) => {
+              const cfg = LEAGUE_CONFIGS[lgId];
+              const active = leagueId === lgId;
+              const clubCount = cfg.divisions.length * 12;
+              return (
+                <button
+                  key={lgId}
+                  onClick={() => selectLeague(lgId)}
+                  className={`py-1.5 px-1.5 rounded-lg border text-center transition cursor-pointer ${
+                    active
+                      ? 'bg-slate-100 text-slate-950 border-white font-black shadow'
+                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600 font-semibold'
+                  }`}
+                >
+                  <div className="text-[11px] truncate">{cfg.name}</div>
+                  <div className="text-[9px] font-mono opacity-75">
+                    {cfg.shortName}・{clubCount}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 部 / 新クラブ創設タブ */}
+          <div
+            className="grid gap-1.5 sm:gap-2"
+            style={{ gridTemplateColumns: `repeat(${lgCfg.divisions.length + 1}, minmax(0, 1fr))` }}
+          >
+            {lgCfg.divisions.map((div) => {
+              const active = !isCustom && activeDiv === div;
+              const colorCls =
+                div === 'D1'
                   ? 'bg-sky-500 text-slate-950 border-sky-400 shadow'
-                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
-              }`}
-            >
-              <div>1部リーグ</div>
-              <div className="text-[10px] font-normal opacity-80">D1・12クラブ</div>
-            </button>
-            <button
-              onClick={() => {
-                setMode('D2');
-                setClubIdx(0);
-              }}
-              className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
-                mode === 'D2'
+                  : div === 'D2'
                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
-                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
-              }`}
-            >
-              <div>2部リーグ</div>
-              <div className="text-[10px] font-normal opacity-80">D2・12クラブ</div>
-            </button>
-            <button
-              onClick={() => {
-                setMode('D3');
-                setClubIdx(0);
-              }}
-              className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
-                mode === 'D3'
-                  ? 'bg-indigo-400 text-slate-950 border-indigo-300 shadow'
-                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
-              }`}
-            >
-              <div>3部リーグ</div>
-              <div className="text-[10px] font-normal opacity-80">D3・12クラブ</div>
-            </button>
+                  : 'bg-indigo-400 text-slate-950 border-indigo-300 shadow';
+              return (
+                <button
+                  key={div}
+                  onClick={() => {
+                    setMode(div);
+                    setClubIdx(0);
+                  }}
+                  className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    active ? colorCls : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="truncate">{lgCfg.divisionLabels[div] ?? div}</div>
+                  <div className="text-[10px] font-normal opacity-80">{div}・12クラブ</div>
+                </button>
+              );
+            })}
             <button
               onClick={() => setMode('CUSTOM')}
               className={`py-2 px-1.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer ${
-                mode === 'CUSTOM'
+                isCustom
                   ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
                   : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
               }`}
             >
-              <div className="inline-flex items-center justify-center gap-1">
-                <Sparkles className="w-3.5 h-3.5" />
+              <div className="inline-flex items-center justify-center gap-1 truncate">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 新クラブ創設
               </div>
               <div className="text-[10px] font-normal opacity-80">ランダム生成</div>
@@ -315,12 +359,12 @@ export const TitleScreen: React.FC = () => {
                 <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] text-slate-400 font-bold">参入:</span>
-                    {(['D3', 'D2', 'D1'] as const).map((div) => (
+                    {lgCfg.divisions.map((div) => (
                       <button
                         key={div}
                         onClick={() => {
                           setCustomDiv(div);
-                          setCustomClub(generateRandomClubMaster(div));
+                          setCustomClub(generateRandomClubMaster(div, leagueId));
                         }}
                         className={`px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${
                           customDiv === div
@@ -333,7 +377,7 @@ export const TitleScreen: React.FC = () => {
                     ))}
                   </div>
                   <button
-                    onClick={() => setCustomClub(generateRandomClubMaster(customDiv))}
+                    onClick={() => setCustomClub(generateRandomClubMaster(customDiv, leagueId))}
                     className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer"
                   >
                     <Dices className="w-3.5 h-3.5" />
@@ -378,7 +422,10 @@ export const TitleScreen: React.FC = () => {
                         className="px-1.5 py-0.5 rounded font-bold text-white"
                         style={{ background: sel.color }}
                       >
-                        {sel.division === 'D1' ? '1部リーグ' : sel.division === 'D2' ? '2部リーグ' : '3部リーグ'}
+                        {lgCfg.shortName}・{lgCfg.divisionLabels[sel.division] ?? sel.division}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold">
+                        名声 {reputation}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">
                         創設{sel.founded}年

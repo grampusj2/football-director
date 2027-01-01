@@ -3,7 +3,7 @@ import { Users } from 'lucide-react';
 import { GROWTH_TYPE_LABELS, formatMoney } from '../engine/constants';
 import { estimateValueEurM } from '../engine/generator';
 import { isPlusSkill, normalizeSkills } from '../engine/skills';
-import { type PaRank, getPaRank } from '../engine/transfer';
+import { type PaRank, SQUAD_ROLE_LABELS, getPaRank } from '../engine/transfer';
 import type { Player } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 import { SkillBadge } from './SkillBadge';
@@ -90,7 +90,7 @@ export const RosterView: React.FC = () => {
     () =>
       game
         ? Object.values(game.players)
-            .filter((p) => p.clubId === game.playerClubId)
+            .filter((p) => p.clubId === game.playerClubId || p.loanFromClubId === game.playerClubId)
             .map((p) => ({ p, isAc: false }))
         : [],
     [game]
@@ -398,9 +398,24 @@ export const RosterView: React.FC = () => {
                             U18
                           </span>
                         )}
-                        {p.isLoanedOut && (
+                        {!isAc && p.loanFromClubId === game.playerClubId && (
                           <span className="ml-1.5 text-[10px] px-1 rounded bg-sky-500/20 text-sky-300">
-                            修行
+                            放出:{game.clubs[p.clubId]?.shortName ?? '他'}
+                          </span>
+                        )}
+                        {!isAc && p.clubId === game.playerClubId && p.loanFromClubId && (
+                          <span className="ml-1.5 text-[10px] px-1 rounded bg-amber-500/20 text-amber-300">
+                            借入
+                          </span>
+                        )}
+                        {p.isLoanedOut && p.loanFromClubId !== game.playerClubId && (
+                          <span className="ml-1.5 text-[10px] px-1 rounded bg-sky-500/20 text-sky-300">
+                            レンタル
+                          </span>
+                        )}
+                        {!isAc && p.squadRole && p.clubId === game.playerClubId && (
+                          <span className="ml-1 text-[9px] px-1 rounded bg-slate-800 text-slate-400">
+                            {SQUAD_ROLE_LABELS[p.squadRole]}
                           </span>
                         )}
                         {p.injuryWeeks > 0 && (
@@ -506,6 +521,14 @@ export const RosterView: React.FC = () => {
                             {p.injuryWeeks > 0 ? (
                               <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">
                                 負傷{p.injuryWeeks}週
+                              </span>
+                            ) : !isAc && p.loanFromClubId === game.playerClubId ? (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
+                                放出中
+                              </span>
+                            ) : !isAc && p.clubId === game.playerClubId && p.loanFromClubId ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                                借入中
                               </span>
                             ) : p.isLoanedOut ? (
                               <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">

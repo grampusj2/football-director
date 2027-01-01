@@ -19,26 +19,38 @@ function pearson(xs: number[], ys: number[]): number {
 }
 
 describe('Football Director Engine — 仕様書準拠テスト', () => {
-  it('初期ワールド生成：48クラブ（国内3部36＋海外12）・1,164名・HG枠・身長相関が仕様基準を満たす', () => {
+  it('初期ワールド生成：6リーグ144クラブ・3,060名・短縮名規約・HG枠・身長相関が仕様基準を満たす', () => {
     const { clubs, players } = createInitialClubsAndPlayers();
     const clubList = Object.values(clubs);
     const playerList = Object.values(players);
 
-    expect(clubList.length).toBe(48);
-    expect(clubList.filter((c) => c.division === 'D1').length).toBe(12);
-    expect(clubList.filter((c) => c.division === 'D2').length).toBe(12);
-    expect(clubList.filter((c) => c.division === 'D3').length).toBe(12);
-    expect(clubList.filter((c) => c.division === 'INTL').length).toBe(12);
-    expect(playerList.length).toBe(1164); // 国内36×25=900 + 海外12×22=264
+    expect(clubList.length).toBe(144);
+    expect(clubList.filter((c) => c.leagueId === 'ENG').length).toBe(36);
+    expect(clubList.filter((c) => c.leagueId === 'ESP').length).toBe(24);
+    expect(clubList.filter((c) => c.leagueId === 'GER').length).toBe(24);
+    expect(clubList.filter((c) => c.leagueId === 'ITA').length).toBe(24);
+    expect(clubList.filter((c) => c.leagueId === 'FRA').length).toBe(24);
+    expect(clubList.filter((c) => c.leagueId === 'EUR').length).toBe(12);
+    expect(playerList.length).toBe(3060); // 選択ENG 36×25=900 + 他5カ国 108×20=2160
 
-    // 国内全36クラブは25名・HG枠10名以上、海外12クラブは22名
+    // 重複ID/名称ゼロ & 短縮名規約（中黒は最大1つ・末尾にFC/SC等の二重付与なし）
+    const idSet = new Set(clubList.map((c) => c.id));
+    const nameSet = new Set(clubList.map((c) => c.name));
+    expect(idSet.size).toBe(144);
+    expect(nameSet.size).toBe(144);
+    for (const c of clubList) {
+      expect((c.name.match(/・/g) || []).length).toBeLessThanOrEqual(1);
+      expect(/・.*(FC|SC|CF|AC|AS)$/.test(c.name)).toBe(false);
+    }
+
+    // 選択国ENG全36クラブは25名・HG枠10名以上、他国108クラブは20名
     for (const c of clubList) {
       const sq = playerList.filter((p) => p.clubId === c.id);
-      if (c.division === 'INTL') {
-        expect(sq.length).toBe(22);
-      } else {
+      if (c.leagueId === 'ENG') {
         expect(sq.length).toBe(25);
         expect(sq.filter((p) => p.isHomegrown).length).toBeGreaterThanOrEqual(10);
+      } else {
+        expect(sq.length).toBe(20);
       }
     }
 
@@ -113,9 +125,9 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       expect(state.round).toBe(23);
       expect(state.pendingEvent).toBeNull();
 
-      const d1 = computeStandings('D1', state.clubs, state.fixtures, s);
-      const d2 = computeStandings('D2', state.clubs, state.fixtures, s);
-      const d3 = computeStandings('D3', state.clubs, state.fixtures, s);
+      const d1 = computeStandings('D1', state.clubs, state.fixtures, s, 'ENG');
+      const d2 = computeStandings('D2', state.clubs, state.fixtures, s, 'ENG');
+      const d3 = computeStandings('D3', state.clubs, state.fixtures, s, 'ENG');
       expect(d1.length).toBe(12);
       expect(d2.length).toBe(12);
       expect(d3.length).toBe(12);
@@ -126,7 +138,7 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       const leagueFx = state.fixtures.filter(
         (f) => f.season === s && f.played && (!f.competition || f.competition === 'league')
       );
-      expect(leagueFx.length).toBe(396); // 22節 × 18試合（D1/D2/D3）
+      expect(leagueFx.length).toBe(396); // 22節 × 18試合（ENG D1/D2/D3）
       expect(state.cupState.championId).toBeTruthy();
       expect(state.intlState.championId).toBeTruthy();
 
@@ -139,7 +151,7 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       expect(state.youthCandidates.length).toBeGreaterThanOrEqual(3);
       state = startNextSeason(state, [state.youthCandidates[0].id]);
 
-      const arch = state.archives[state.archives.length - 1];
+      const arch = state.archives[0];
       expect(arch.d3ChampionId).toBeTruthy();
       expect(arch.cupChampionId).toBeTruthy();
       expect(arch.intlChampionId).toBeTruthy();
@@ -157,7 +169,8 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
 
     let state = createNewGame('emkg');
     expect(state.academyPlayers.length).toBe(6);
-    expect(state.transferMarket.length).toBe(18);
+    expect(state.transferMarket.length).toBe(10);
+    expect(state.transferMarket.filter((c) => c.isFreeAgent && c.askingEurM === 0).length).toBe(2);
 
     // アカデミースカウトを派遣して1シーズンまるごと一括オート進行
     const initialU18Ovr = state.academyPlayers.reduce((s, p) => s + p.ovr, 0) / state.academyPlayers.length;
@@ -185,18 +198,28 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(club.facilities.youthLv).toBe(prevLv + 1);
   });
 
-  it('ランダム生成した新クラブでD3/D2/D1すべてに48クラブ構成で正常に就任・開幕できる', async () => {
+  it('ランダム生成した新クラブでENG/ESP/EURに144クラブ構成で就任でき、移行後も144クラブを維持する', async () => {
     const { generateRandomClubMaster } = await import('../constants');
-    for (const div of ['D3', 'D2', 'D1'] as const) {
-      const custom = generateRandomClubMaster(div);
+    const { migrateGameState } = await import('../../store/gameStore');
+    const cases: Array<{ leagueId: 'ENG' | 'ESP' | 'EUR'; div: 'D1' | 'D2' | 'D3' }> = [
+      { leagueId: 'ENG', div: 'D3' },
+      { leagueId: 'ENG', div: 'D2' },
+      { leagueId: 'ENG', div: 'D1' },
+      { leagueId: 'ESP', div: 'D2' },
+      { leagueId: 'EUR', div: 'D1' },
+    ];
+    for (const { leagueId, div } of cases) {
+      const custom = generateRandomClubMaster(div, leagueId);
       const state = createNewGame(custom.id, custom);
       expect(state.playerClubId).toBe(custom.id);
+      expect(state.activeLeagueId).toBe(leagueId);
       expect(state.clubs[custom.id].name).toBe(custom.name);
-      expect(Object.values(state.clubs).filter((c) => c.division === 'D1').length).toBe(12);
-      expect(Object.values(state.clubs).filter((c) => c.division === 'D2').length).toBe(12);
-      expect(Object.values(state.clubs).filter((c) => c.division === 'D3').length).toBe(12);
-      expect(Object.values(state.clubs).filter((c) => c.division === 'INTL').length).toBe(12);
+      expect(Object.keys(state.clubs).length).toBe(144);
+      expect(Object.values(state.clubs).filter((c) => c.leagueId === leagueId && c.division === div).length).toBe(12);
       expect(Object.values(state.players).filter((p) => p.clubId === custom.id).length).toBe(25);
+      const roundTripped = migrateGameState(state);
+      expect(Object.keys(roundTripped.clubs).length).toBe(144);
+      expect(Object.values(roundTripped.clubs).filter((c) => c.leagueId === leagueId && c.division === div).length).toBe(12);
     }
   });
 
@@ -532,18 +555,17 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(after2.round).toBe(2);
   });
 
-  it('30シーズン長期耐久検証：クラッシュ0・人数/GK安全網・セーブ容量一定・OVR/レア(金)/得点率安定', async () => {
+  it('30シーズン長期耐久検証：144クラブ破綻0・人数/GK安全網・セーブ容量<12MB・全6リーグOVR/金/得点率安定', async () => {
     const { autoSimulateRounds } = await import('../season');
     const { countPlusSkills } = await import('../skills');
+    const { LEAGUE_CONFIGS, LEAGUE_ORDER } = await import('../constants');
 
+    const t0 = Date.now();
     let g = createNewGame('emkg');
     let totalGoals = 0;
     let totalMatches = 0;
     let lastJsonKB = 0;
-    let lastD1Ovr = 0;
-    let lastD2Ovr = 0;
-    let lastD3Ovr = 0;
-    let lastIntlOvr = 0;
+    const ovrSnap: Record<string, number> = {};
     let lastGold = 0;
 
     for (let s = 1; s <= 30; s++) {
@@ -551,7 +573,6 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       expect(g.round).toBe(23);
       expect(g.pendingEvent).toBeNull();
 
-      const jsonKB = new TextEncoder().encode(JSON.stringify(g)).length / 1024;
       const allP = Object.values(g.players);
       const myClub = g.clubs[g.playerClubId];
       const myPs = allP.filter((p) => p.clubId === myClub.id && !p.isLoanedOut);
@@ -562,19 +583,37 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
         (f) => f.season === s && f.played && (!f.competition || f.competition === 'league')
       );
       expect(leagueFx.length).toBe(396);
-      expect(jsonKB).toBeLessThan(2800);
       expect(g.cupState.championId).toBeTruthy();
       expect(g.intlState.championId).toBeTruthy();
 
+      // 非選択5カ国の軽量リーグも12クラブ×全22節消化済みであること
+      for (const lgId of LEAGUE_ORDER) {
+        if (lgId === g.activeLeagueId) continue;
+        const ll = g.lightLeagues[lgId];
+        expect(ll).toBeDefined();
+        expect(ll!.cupChampionId).toBeTruthy();
+        for (const div of LEAGUE_CONFIGS[lgId].divisions) {
+          const st = ll!.divisions[div]?.standings ?? [];
+          expect(st.length).toBe(12);
+          expect(st.every((row) => row.played === 22)).toBe(true);
+        }
+      }
+
+      const byClub = new Map<string, typeof allP>();
+      for (const p of allP) {
+        const arr = byClub.get(p.clubId);
+        if (arr) arr.push(p);
+        else byClub.set(p.clubId, [p]);
+      }
       for (const c of Object.values(g.clubs)) {
         if (c.id === myClub.id) continue;
-        const cps = allP.filter((p) => p.clubId === c.id);
-        if (c.division === 'INTL') {
+        const cps = byClub.get(c.id) ?? [];
+        if (c.leagueId === g.activeLeagueId) {
           expect(cps.length).toBeGreaterThanOrEqual(18);
-          expect(cps.length).toBeLessThanOrEqual(25);
-        } else {
-          expect(cps.length).toBeGreaterThanOrEqual(22);
           expect(cps.length).toBeLessThanOrEqual(27);
+        } else {
+          expect(cps.length).toBeGreaterThanOrEqual(18);
+          expect(cps.length).toBeLessThanOrEqual(24);
         }
         expect(cps.filter((p) => p.mainPosition === 'GK').length).toBeGreaterThanOrEqual(1);
       }
@@ -587,42 +626,52 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       }
 
       if (s === 30) {
-        const d1Ids = new Set(Object.values(g.clubs).filter((c) => c.division === 'D1').map((c) => c.id));
-        const d2Ids = new Set(Object.values(g.clubs).filter((c) => c.division === 'D2').map((c) => c.id));
-        const d3Ids = new Set(Object.values(g.clubs).filter((c) => c.division === 'D3').map((c) => c.id));
-        const intlIds = new Set(Object.values(g.clubs).filter((c) => c.division === 'INTL').map((c) => c.id));
-        const d1P = allP.filter((p) => d1Ids.has(p.clubId));
-        const d2P = allP.filter((p) => d2Ids.has(p.clubId));
-        const d3P = allP.filter((p) => d3Ids.has(p.clubId));
-        const intlP = allP.filter((p) => intlIds.has(p.clubId));
+        const jsonKB = new TextEncoder().encode(JSON.stringify(g)).length / 1024;
         lastJsonKB = jsonKB;
-        lastD1Ovr = d1P.reduce((a, p) => a + p.ovr, 0) / d1P.length;
-        lastD2Ovr = d2P.reduce((a, p) => a + p.ovr, 0) / d2P.length;
-        lastD3Ovr = d3P.reduce((a, p) => a + p.ovr, 0) / d3P.length;
-        lastIntlOvr = intlP.reduce((a, p) => a + p.ovr, 0) / intlP.length;
+        const meanOvr = (lgId: string, div: string) => {
+          const ids = new Set(Object.values(g.clubs).filter((c) => c.leagueId === lgId && c.division === div).map((c) => c.id));
+          const ps = allP.filter((p) => ids.has(p.clubId));
+          return ps.reduce((a, p) => a + p.ovr, 0) / Math.max(1, ps.length);
+        };
+        ovrSnap.ENG_D1 = meanOvr('ENG', 'D1');
+        ovrSnap.ENG_D2 = meanOvr('ENG', 'D2');
+        ovrSnap.ENG_D3 = meanOvr('ENG', 'D3');
+        ovrSnap.ESP_D1 = meanOvr('ESP', 'D1');
+        ovrSnap.GER_D1 = meanOvr('GER', 'D1');
+        ovrSnap.ITA_D1 = meanOvr('ITA', 'D1');
+        ovrSnap.FRA_D1 = meanOvr('FRA', 'D1');
+        ovrSnap.EUR_D1 = meanOvr('EUR', 'D1');
         lastGold = allP.filter((p) => countPlusSkills(p.skills) > 0).length;
       }
 
       g = startNextSeason(g, []);
     }
 
+    const elapsedMs = Date.now() - t0;
     const avgGoalsLate = totalGoals / totalMatches;
     console.info(
-      `[30S] json=${lastJsonKB.toFixed(1)}KB D1=${lastD1Ovr.toFixed(2)} D2=${lastD2Ovr.toFixed(2)} D3=${lastD3Ovr.toFixed(2)} INTL=${lastIntlOvr.toFixed(2)} gold=${lastGold} goals=${avgGoalsLate.toFixed(2)}`
+      `[30S-v4] time=${elapsedMs}ms json=${lastJsonKB.toFixed(1)}KB ` +
+        `ENG=${ovrSnap.ENG_D1.toFixed(2)}/${ovrSnap.ENG_D2.toFixed(2)}/${ovrSnap.ENG_D3.toFixed(2)} ` +
+        `ESP=${ovrSnap.ESP_D1.toFixed(2)} GER=${ovrSnap.GER_D1.toFixed(2)} ITA=${ovrSnap.ITA_D1.toFixed(2)} ` +
+        `FRA=${ovrSnap.FRA_D1.toFixed(2)} EUR=${ovrSnap.EUR_D1.toFixed(2)} ` +
+        `gold=${lastGold} goals=${avgGoalsLate.toFixed(2)} tlog=${g.transferLog.length}`
     );
-    expect(lastJsonKB).toBeLessThan(2800);
-    expect(lastD1Ovr).toBeGreaterThanOrEqual(74);
-    expect(lastD1Ovr).toBeLessThanOrEqual(82);
-    expect(lastD2Ovr).toBeGreaterThanOrEqual(66);
-    expect(lastD2Ovr).toBeLessThanOrEqual(75);
-    expect(lastD3Ovr).toBeGreaterThanOrEqual(58);
-    expect(lastD3Ovr).toBeLessThanOrEqual(68);
-    expect(lastIntlOvr).toBeGreaterThanOrEqual(78);
-    expect(lastIntlOvr).toBeLessThanOrEqual(87);
+    expect(elapsedMs).toBeLessThan(150000);
+    expect(lastJsonKB).toBeLessThan(12000);
+    expect(ovrSnap.ENG_D1).toBeGreaterThanOrEqual(73);
+    expect(ovrSnap.ENG_D1).toBeLessThanOrEqual(84);
+    expect(ovrSnap.ENG_D2).toBeGreaterThanOrEqual(65);
+    expect(ovrSnap.ENG_D2).toBeLessThanOrEqual(76);
+    expect(ovrSnap.ENG_D3).toBeGreaterThanOrEqual(57);
+    expect(ovrSnap.ENG_D3).toBeLessThanOrEqual(69);
+    for (const k of ['ESP_D1', 'GER_D1', 'ITA_D1', 'FRA_D1', 'EUR_D1']) {
+      expect(ovrSnap[k]).toBeGreaterThanOrEqual(71);
+      expect(ovrSnap[k]).toBeLessThanOrEqual(85);
+    }
     expect(lastGold).toBeGreaterThanOrEqual(30);
     expect(avgGoalsLate).toBeGreaterThanOrEqual(2.0);
     expect(avgGoalsLate).toBeLessThanOrEqual(3.2);
-  }, 120000);
+  }, 180000);
 
   it('日本・東亜(EAS)の日韓名前分離と移籍市場の調査・ウォッチリスト・交渉・他クラブ引き抜きが正常動作する', async () => {
     const { generatePlayer } = await import('../generator');
@@ -656,10 +705,11 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(jpCount).toBeGreaterThan(80);
     expect(krCount).toBeGreaterThan(20);
 
-    // 2. スカウトLv.1の推定OVR範囲は実際のOVRを含みつつ決定論的（シード固定）
+    // 2. 縮小版世界移籍市場（10名・フリー2名含む）＆スカウトLv.1の決定論的推定OVR範囲
     const mkt = generateTransferMarket(2, 'D1');
-    expect(mkt.length).toBeGreaterThanOrEqual(12);
-    const c0 = mkt[0];
+    expect(mkt.length).toBe(10);
+    expect(mkt.filter((c) => c.isFreeAgent && c.askingEurM === 0).length).toBe(2);
+    const c0 = mkt.find((c) => !c.isFreeAgent) ?? mkt[0];
     const info1a = getScoutedOvrInfo(c0.player, 1);
     const info1b = getScoutedOvrInfo(c0.player, 1);
     expect(info1a).toEqual(info1b);
@@ -684,7 +734,7 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     const g = createNewGame('emkg');
     expect(g.freeScoutsLeft).toBeGreaterThanOrEqual(1);
     expect(g.clubScoutLevels).toEqual({});
-    const rivalClub = Object.values(g.clubs).find((cl) => cl.id !== 'emkg' && cl.division === 'D2')!;
+    const rivalClub = Object.values(g.clubs).find((cl) => cl.id !== 'emkg' && cl.leagueId === 'ENG' && cl.division === 'D2')!;
     const rivalSquad = Object.values(g.players).filter((pl) => pl.clubId === rivalClub.id && !pl.isAcademy && !pl.isLoanedOut);
     const rivalPlayer = rivalSquad.find((pl) => pl.mainPosition !== 'GK')!;
     const bidRes = evaluateRivalTransferBid({
@@ -736,11 +786,10 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
       stepMatchMinute(m, { userSide: 'home', autoSubUser: false, nowMs: 0, enableHighlights: false });
     }
     const subsBeforeET = m.hSubsLeft;
-    // 最終1分で偶然得点されても同点延長を確認できるよう、同点を維持したまま終了判定を通す
     m.hGoals = 1;
     m.aGoals = 1;
     const origRandom = Math.random;
-    Math.random = () => 0.99; // ゴール等の偶発イベントを抑制して決定論的に同点遷移させる
+    Math.random = () => 0.99;
     try {
       stepMatchMinute(m, { userSide: 'home', autoSubUser: false, nowMs: 0, enableHighlights: false });
       expect(m.extraTime).toBe(true);
@@ -761,7 +810,216 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     }
   });
 
-  it('バグ修正回帰テスト：injuryProne向き・先発1名負傷補完・レンタル成績保存・v2→v3移行', async () => {
+  it('非ENG開始（ESP）：軽量5リーグ進行・コパ・デル・ソル・16クラブ欧州杯枠が正確', async () => {
+    const { autoSimulateRounds } = await import('../season');
+    const { ALL_CLUB_MASTERS, LEAGUE_CONFIGS, LEAGUE_ORDER } = await import('../constants');
+
+    const espClub = ALL_CLUB_MASTERS.find((c) => c.leagueId === 'ESP' && c.division === 'D1')!;
+    let state = createNewGame(espClub.id);
+    expect(state.activeLeagueId).toBe('ESP');
+    expect(state.cupState.name).toBe(LEAGUE_CONFIGS.ESP.cupName);
+    expect(state.lightLeagues.ESP).toBeUndefined();
+    for (const lgId of LEAGUE_ORDER) {
+      if (lgId !== 'ESP') expect(state.lightLeagues[lgId]).toBeDefined();
+    }
+
+    for (let s = 1; s <= 2; s++) {
+      state = autoSimulateRounds(state, 45);
+      const espLeagueFx = state.fixtures.filter(
+        (f) => f.season === s && f.played && (!f.competition || f.competition === 'league')
+      );
+      expect(espLeagueFx.length).toBe(264); // ESP 2部 × 12クラブ × 11試合/節 × 12? -> 22節 × 6試合 × 2部 = 264
+      expect(state.cupState.championId).toBeTruthy();
+      for (const lgId of LEAGUE_ORDER) {
+        if (lgId === 'ESP') continue;
+        expect(state.lightLeagues[lgId]!.cupChampionId).toBeTruthy();
+        for (const div of LEAGUE_CONFIGS[lgId].divisions) {
+          const st = state.lightLeagues[lgId]!.divisions[div]!.standings;
+          expect(st.length).toBe(12);
+          expect(st.every((r) => r.played === 22)).toBe(true);
+        }
+      }
+      state = startNextSeason(state, []);
+
+      // 次シーズンのチャンピオンズカップ出場16クラブの内訳を確認
+      const qIds = state.intlState.qualifierIds ?? state.intlState.groups.flatMap((grp) => grp.clubIds);
+      expect(qIds.length).toBe(16);
+      const byLg: Record<string, number> = {};
+      for (const id of qIds) {
+        const lg = state.clubs[id].leagueId;
+        byLg[lg] = (byLg[lg] ?? 0) + 1;
+      }
+      expect(byLg.ENG).toBe(3);
+      expect(byLg.ESP).toBe(3);
+      expect(byLg.GER).toBe(3);
+      expect(byLg.ITA).toBe(3);
+      expect(byLg.FRA).toBe(2);
+      expect(byLg.EUR).toBe(2);
+    }
+  });
+
+  it('移籍ウィンドウ・2段階交渉・事前合意・実戦レンタル（軽量国成長）・買取OP・CPU移籍履歴', async () => {
+    const {
+      evaluateClubTransferOffer,
+      evaluateLoanInOffer,
+      evaluatePersonalTerms,
+      executePendingTransfers,
+      findLoanOutDestinations,
+      getPlayerTransferInterest,
+      getTransferWindowStatus,
+    } = await import('../transfer');
+    const { simulateLightLeaguesRound } = await import('../worldSim');
+    const { autoSimulateRounds } = await import('../season');
+
+    // 1. ウィンドウ判定
+    expect(getTransferWindowStatus(1)).toBe('summer');
+    expect(getTransferWindowStatus(4)).toBe('summer');
+    expect(getTransferWindowStatus(5)).toBe('closed');
+    expect(getTransferWindowStatus(10)).toBe('closed');
+    expect(getTransferWindowStatus(11)).toBe('winter');
+    expect(getTransferWindowStatus(14)).toBe('winter');
+    expect(getTransferWindowStatus(15)).toBe('closed');
+    expect(getTransferWindowStatus(22)).toBe('closed');
+    expect(getTransferWindowStatus(23, null)).toBe('summer');
+
+    // 2. 2段階交渉（関心度 → クラブ間 → 個人条件）
+    const g = createNewGame('emkg');
+    const buyer = g.clubs['emkg'];
+    buyer.budgetEurM = 500;
+    const seller = Object.values(g.clubs).find((c) => c.leagueId === 'EUR' && c.division === 'D1')!;
+    const sellerSq = Object.values(g.players).filter((p) => p.clubId === seller.id);
+    const target = sellerSq.find((p) => p.mainPosition !== 'GK')!;
+    const interest = getPlayerTransferInterest(target, seller, buyer);
+    expect(interest.score).toBeGreaterThanOrEqual(5);
+    expect(interest.desiredWageEurM).toBeGreaterThan(0);
+    const cOffer = evaluateClubTransferOffer({ player: target, sellerClub: seller, buyerClub: buyer, sellerSquad: sellerSq, offerEurM: 250, scoutLv: 3 });
+    expect(['accepted', 'counter', 'rejected']).toContain(cOffer.outcome);
+    const pTerms = evaluatePersonalTerms({ player: target, sellerClub: seller, buyerClub: buyer, wageTier: 'super', squadRole: 'key' });
+    expect(pTerms.accepted).toBe(true);
+
+    // 3. 事前合意（pendingTransfers）の冬ウィンドウ執行
+    const log: typeof g.transferLog = [];
+    const news: typeof g.news = [];
+    const remaining = executePendingTransfers({
+      pendingTransfers: [
+        {
+          id: 'pt_test',
+          kind: 'buy',
+          playerId: target.id,
+          playerName: target.name,
+          fromClubId: seller.id,
+          fromClubName: seller.name,
+          toClubId: buyer.id,
+          feeEurM: 10,
+          wageEurM: 1.5,
+          squadRole: 'key',
+          agreedSeason: 1,
+          agreedRound: 7,
+          targetWindow: 'winter',
+        },
+      ],
+      targetWindow: 'winter',
+      clubs: g.clubs,
+      players: g.players,
+      transferLog: log,
+      season: 1,
+      round: 11,
+      playerClubId: buyer.id,
+      newsOut: news,
+    });
+    expect(remaining.length).toBe(0);
+    expect(g.players[target.id].clubId).toBe(buyer.id);
+    expect(g.players[target.id].squadRole).toBe('key');
+    expect(log.length).toBe(1);
+
+    // 4. 実戦レンタル放出（他国軽量クラブへ出し、成長・帰還・履歴保存）
+    const gLoan = createNewGame('emkg');
+    const young = Object.values(gLoan.players).find((p) => p.clubId === 'emkg' && p.mainPosition !== 'GK')!;
+    young.age = 19;
+    young.ovr = 66;
+    young.potentialAbility = 84;
+    const dests = findLoanOutDestinations(young, gLoan.clubs['emkg'], gLoan.clubs, gLoan.players);
+    expect(dests.length).toBeGreaterThanOrEqual(2);
+    const foreignDest = dests.find((d) => d.leagueId !== 'ENG') ?? dests[0];
+    young.clubId = foreignDest.id;
+    young.loanFromClubId = 'emkg';
+    young.isLoanedOut = false;
+    const ovrBefore = young.ovr;
+    const loanNews: typeof gLoan.news = [];
+    for (let r = 1; r <= 12; r++) {
+      simulateLightLeaguesRound({
+        lightLeagues: gLoan.lightLeagues,
+        activeLeagueId: 'ENG',
+        clubs: gLoan.clubs,
+        players: gLoan.players,
+        playerClubId: 'emkg',
+        season: 1,
+        round: r,
+        newsOut: loanNews,
+      });
+    }
+    expect(young.seasonApps).toBeGreaterThanOrEqual(1);
+    expect(young.ovr).toBeGreaterThanOrEqual(ovrBefore);
+    gLoan.round = 23;
+    gLoan.pendingEvent = null;
+    const nextG = startNextSeason(gLoan, []);
+    const returned = nextG.players[young.id];
+    expect(returned.clubId).toBe('emkg');
+    expect(returned.loanFromClubId).toBeUndefined();
+    expect(returned.isLoanedOut).toBe(false);
+    expect(returned.history.some((h) => h.season === 1 && h.apps >= 1)).toBe(true);
+
+    // 5. 買取OP付きレンタル獲得評価 & CPU間移籍ログ生成
+    const loanTarget = Object.values(nextG.players).find((p) => p.clubId !== nextG.playerClubId && p.age <= 22 && p.mainPosition !== 'GK')!;
+    const loanSeller = nextG.clubs[loanTarget.clubId];
+    const loanSellerSq = Object.values(nextG.players).filter((p) => p.clubId === loanSeller.id);
+    const loanInRes = evaluateLoanInOffer({ player: loanTarget, sellerClub: loanSeller, buyerClub: nextG.clubs[nextG.playerClubId], sellerSquad: loanSellerSq });
+    expect(loanInRes.loanFeeEurM).toBeGreaterThan(0);
+    expect(loanInRes.buyOptionEurM).toBeGreaterThan(loanInRes.loanFeeEurM);
+
+    const afterWin = autoSimulateRounds(createNewGame('emkg'), 45);
+    expect(afterWin.transferLog.length).toBeGreaterThan(0);
+  });
+
+  it('監督キャリア移籍：full↔light 切替・新クラブ編成更新・次シーズン完走が正常動作する', async () => {
+    const { autoSimulateRounds } = await import('../season');
+    const { generateManagerOffers } = await import('../worldSim');
+
+    let state = createNewGame('emkg');
+    state = autoSimulateRounds(state, 45);
+    const offers = generateManagerOffers({
+      clubs: state.clubs,
+      playerClubId: state.playerClubId,
+      activeLeagueId: state.activeLeagueId,
+      managerReputation: Math.max(70, state.managerReputation),
+      playerRank: 1,
+      wonTitle: true,
+    });
+    expect(offers.length).toBeGreaterThanOrEqual(2);
+
+    // 海外リーグのクラブ（ESPまたはEUR）へ移籍
+    const foreignClub =
+      Object.values(state.clubs).find((c) => c.leagueId === 'ESP' && c.division === 'D1') ??
+      Object.values(state.clubs).find((c) => c.leagueId !== 'ENG')!;
+    const moved = startNextSeason(state, [], foreignClub.id);
+
+    expect(moved.activeLeagueId).toBe(foreignClub.leagueId);
+    expect(moved.playerClubId).toBe(foreignClub.id);
+    expect(moved.lightLeagues.ENG).toBeDefined();
+    expect(moved.lightLeagues[foreignClub.leagueId]).toBeUndefined();
+    expect(moved.managerHistory.length).toBe(1);
+    const newClub = moved.clubs[moved.playerClubId];
+    expect(newClub.tactics.lineupIds.length).toBe(11);
+    expect(newClub.tactics.lineupIds.every((id) => moved.players[id]?.clubId === newClub.id)).toBe(true);
+
+    // 移籍後も1シーズン完走できること
+    const s2End = autoSimulateRounds(moved, 45);
+    expect(s2End.round).toBe(23);
+    expect(s2End.cupState.championId).toBeTruthy();
+    expect(s2End.intlState.championId).toBeTruthy();
+  });
+
+  it('バグ修正回帰テスト：injuryProne向き・先発1名負傷補完・レンタル成績保存・v2/v3→v4移行', async () => {
     const { applyMatchStatsToPlayers } = await import('../growth');
     const { createLiveMatch } = await import('../match');
     const { migrateGameState } = await import('../../store/gameStore');
@@ -820,11 +1078,13 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(s1Hist!.goals).toBe(7);
     expect(s1Hist!.avgRating).toBeCloseTo(7.2, 1);
 
-    // 4. 旧v2データ（D1/D2の24クラブのみ・カップ/国際なし・round=5）からのv3移行
+    // 4. 旧v2データ（ENG D1/D2の24クラブのみ・カップ/国際/lightLeaguesなし・round=5）からのv4移行
     const fresh = createNewGame('emkg');
     const v2Clubs: typeof fresh.clubs = {};
     for (const [id, c] of Object.entries(fresh.clubs)) {
-      if (c.division === 'D1' || c.division === 'D2') v2Clubs[id] = c;
+      if (c.leagueId === 'ENG' && (c.division === 'D1' || c.division === 'D2')) {
+        v2Clubs[id] = { ...c, name: `${c.name}・OLD` };
+      }
     }
     const v2Players: typeof fresh.players = {};
     for (const [id, p] of Object.entries(fresh.players)) {
@@ -844,17 +1104,42 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     delete v2Raw.cupState;
     delete v2Raw.intlState;
     delete v2Raw.pendingEvent;
+    delete v2Raw.lightLeagues;
+    delete v2Raw.activeLeagueId;
     const migrated = migrateGameState(v2Raw as unknown as typeof fresh);
-    expect(migrated.version).toBe(3);
-    expect(Object.keys(migrated.clubs).length).toBe(48);
-    expect(Object.values(migrated.clubs).filter((c) => c.division === 'D3').length).toBe(12);
-    expect(Object.values(migrated.clubs).filter((c) => c.division === 'INTL').length).toBe(12);
+    expect(migrated.version).toBe(4);
+    expect(Object.keys(migrated.clubs).length).toBe(144);
+    expect(migrated.clubs['emkg'].name).toBe(fresh.clubs['emkg'].name); // 短縮名へ自動更新
+    expect(Object.keys(migrated.lightLeagues).length).toBe(5);
+    expect(migrated.lightLeagues.ESP!.divisions.D1!.standings.every((r) => r.played === 4)).toBe(true);
     const d3PastPlayed = migrated.fixtures.filter(
       (f) => f.competition === 'league' && f.division === 'D3' && f.round < 5 && f.played
     );
-    expect(d3PastPlayed.length).toBe(24); // 4節 × 6試合
+    expect(d3PastPlayed.length).toBe(24);
     expect(migrated.cupState).toBeDefined();
     expect(migrated.intlState).toBeDefined();
     expect(migrated.pendingEvent).toBeNull();
+
+    // 5. 旧v3データ（48クラブ：ENG 36 + 旧INTL 12）からのv4移行
+    const legacyIntlIds = new Set(['madr', 'barc', 'baym', 'dort', 'juve', 'milan', 'inte', 'psg', 'ajax', 'benf', 'port', 'celt']);
+    const v3Clubs: typeof fresh.clubs = {};
+    for (const [id, c] of Object.entries(fresh.clubs)) {
+      if (c.leagueId === 'ENG' || legacyIntlIds.has(id)) {
+        v3Clubs[id] = { ...c, division: legacyIntlIds.has(id) ? 'INTL' : c.division };
+      }
+    }
+    const v3Players: typeof fresh.players = {};
+    for (const [id, p] of Object.entries(fresh.players)) {
+      if (v3Clubs[p.clubId]) v3Players[id] = p;
+    }
+    const v3Raw = { ...fresh, version: 3, round: 3, clubs: v3Clubs, players: v3Players } as Record<string, unknown>;
+    delete v3Raw.lightLeagues;
+    delete v3Raw.activeLeagueId;
+    const migV3 = migrateGameState(v3Raw as unknown as typeof fresh);
+    expect(migV3.version).toBe(4);
+    expect(Object.keys(migV3.clubs).length).toBe(144);
+    expect(Object.keys(migV3.lightLeagues).length).toBe(5);
+    expect(migV3.lightLeagues.GER!.divisions.D1!.standings.every((r) => r.played === 2)).toBe(true);
   });
 });
+

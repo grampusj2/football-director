@@ -19,9 +19,9 @@ import {
   getFixtureStageLabel,
   getNextUserFixture,
 } from '../engine/competitions';
-import { GROWTH_TYPE_LABELS, TEAM_TRAINING_LABELS } from '../engine/constants';
+import { GROWTH_TYPE_LABELS, LEAGUE_CONFIGS, TEAM_TRAINING_LABELS } from '../engine/constants';
 import { computeStandings } from '../engine/season';
-import { getPaRank } from '../engine/transfer';
+import { getPaRank, getTransferWindowLabel, getTransferWindowStatus } from '../engine/transfer';
 import type { DomesticDivision } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 
@@ -37,15 +37,20 @@ export const HomeView: React.FC = () => {
     clearAutoDigest,
   } = useGameStore();
   const [selectedYouth, setSelectedYouth] = useState<string[]>([]);
+  const [targetClubId, setTargetClubId] = useState<string>('');
 
   if (!game) return null;
   const myClub = game.clubs[game.playerClubId];
+  const activeLgId = game.activeLeagueId ?? myClub.leagueId ?? 'ENG';
+  const activeLg = LEAGUE_CONFIGS[activeLgId];
   const myDomDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
+  const myDivLabel = activeLg.divisionLabels[myDomDiv] ?? myDomDiv;
   const myPlayers = Object.values(game.players).filter((p) => p.clubId === myClub.id);
-  const standings = computeStandings(myDomDiv, game.clubs, game.fixtures, game.season);
+  const standings = computeStandings(myDomDiv, game.clubs, game.fixtures, game.season, activeLgId);
   const myRowIdx = standings.findIndex((r) => r.clubId === myClub.id);
   const myRow = standings[myRowIdx];
   const isSeasonEnd = game.round > 22 && !game.pendingEvent;
+  const transferWin = getTransferWindowStatus(game.round, game.pendingEvent);
 
   const nextFixture = !isSeasonEnd ? getNextUserFixture(game) : undefined;
   const oppClub = nextFixture
@@ -53,7 +58,7 @@ export const HomeView: React.FC = () => {
     : undefined;
   const isHome = nextFixture ? nextFixture.homeClubId === myClub.id : true;
   const nextComp = nextFixture?.competition ?? 'league';
-  const nextCompLabel = nextFixture ? getFixtureStageLabel(nextFixture) : '';
+  const nextCompLabel = nextFixture ? getFixtureStageLabel(nextFixture, activeLg.cupName) : '';
 
   const cupStatus = getClubCupStatusLabel(game, myClub.id);
   const intlStatus = getClubIntlStatusLabel(game, myClub.id);
@@ -62,6 +67,9 @@ export const HomeView: React.FC = () => {
   const tiredCount = myPlayers.filter((p) => !p.isLoanedOut && p.fatigue > 70).length;
   const avgOvr = (myPlayers.reduce((s, p) => s + p.ovr, 0) / Math.max(1, myPlayers.length)).toFixed(1);
   const graduatingU18Count = game.academyPlayers.filter((p) => p.age >= 18).length;
+  const divCount = activeLg.divisions.length;
+  const hasLowerDiv = activeLg.divisions.includes('D2');
+  const hasD3 = activeLg.divisions.includes('D3');
 
   const handleDownloadJson = () => {
     const json = exportSaveJson();
@@ -99,9 +107,9 @@ export const HomeView: React.FC = () => {
       {/* 上段ステータスカード */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-slate-400">現在順位（{myDomDiv}）</div>
+          <div className="text-slate-400 truncate">現在順位（{activeLg.shortName}・{myDivLabel}）</div>
           <div className="text-2xl font-black font-mono text-white mt-0.5">
-            {myRowIdx + 1}位 <span className="text-sm font-normal text-slate-400">/ 12</span>
+            {myRowIdx + 1}位 <span className="text-sm font-normal text-slate-400">/ {Math.max(1, standings.length)}</span>
           </div>
           <div className="text-slate-400 font-mono mt-1">
             勝点 {myRow?.points ?? 0}（{myRow?.won ?? 0}勝{myRow?.drawn ?? 0}分{myRow?.lost ?? 0}敗）
@@ -114,40 +122,51 @@ export const HomeView: React.FC = () => {
               onClick={() => setActiveTab('league')}
               className="w-full flex items-center justify-between text-left hover:text-amber-300 cursor-pointer"
             >
-              <span className="text-slate-400">ロイヤル杯</span>
-              <span className="font-bold text-amber-300 truncate ml-2">{cupStatus}</span>
+              <span className="text-slate-400 truncate">{activeLg.cupName}</span>
+              <span className="font-bold text-amber-300 truncate ml-2 shrink-0">{cupStatus}</span>
             </button>
             <button
               onClick={() => setActiveTab('league')}
               className="w-full flex items-center justify-between text-left hover:text-indigo-300 cursor-pointer"
             >
-              <span className="text-slate-400">欧州杯</span>
-              <span className={`font-bold truncate ml-2 ${intlStatus === '不参加' ? 'text-slate-500' : 'text-indigo-300'}`}>
+              <span className="text-slate-400 truncate">チャンピオンズ杯</span>
+              <span className={`font-bold truncate ml-2 shrink-0 ${intlStatus === '不参加' ? 'text-slate-500' : 'text-indigo-300'}`}>
                 {intlStatus}
               </span>
             </button>
           </div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-slate-400">戦力 / 練習方針</div>
+          <div className="text-slate-400">戦力 / 移籍ウィンドウ</div>
           <div className="text-base font-bold text-emerald-400 mt-0.5 font-mono">
-            OVR {avgOvr} <span className="text-[11px] font-sans font-normal text-slate-400">（負傷{injuredCount}・疲労{tiredCount}）</span>
+            OVR {avgOvr} <span className="text-[11px] font-sans font-normal text-slate-400">（負{injuredCount}・疲{tiredCount}）</span>
           </div>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-slate-200 truncate">{TEAM_TRAINING_LABELS[myClub.weeklyTraining].label}</span>
+          <div className="flex items-center justify-between gap-2 mt-1">
+            <span
+              className={`text-[11px] font-semibold truncate ${
+                transferWin === 'summer'
+                  ? 'text-emerald-300'
+                  : transferWin === 'winter'
+                  ? 'text-sky-300'
+                  : 'text-slate-400'
+              }`}
+            >
+              {getTransferWindowLabel(transferWin)}
+            </span>
             <button
               onClick={() => setActiveTab('training')}
               className="text-emerald-400 hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
             >
-              育成 <ChevronRight className="w-3 h-3" />
+              {TEAM_TRAINING_LABELS[myClub.weeklyTraining].label.slice(0, 4)} <ChevronRight className="w-3 h-3" />
             </button>
           </div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between">
           <div>
-            <div className="text-slate-400">強化予算 / スカウト網</div>
+            <div className="text-slate-400">強化予算 / 監督評価</div>
             <div className="text-xl font-black font-mono text-sky-400 mt-0.5">
-              {formatMoney(myClub.budgetEurM)} <span className="text-xs text-slate-400">Lv.{myClub.facilities.scoutLv}</span>
+              {formatMoney(myClub.budgetEurM)}
+              <span className="text-xs font-semibold text-amber-300 ml-2">名声 {game.managerReputation ?? 50}</span>
             </div>
           </div>
           <button
@@ -255,7 +274,8 @@ export const HomeView: React.FC = () => {
                   const oppAvg = oppPs.length
                     ? (oppPs.reduce((s, p) => s + p.ovr, 0) / oppPs.length).toFixed(1)
                     : oppClub.baseOvr.toFixed(1);
-                  const oppOrigin = oppClub.division === 'INTL' ? `${oppClub.country ?? '海外'}強豪` : oppClub.division;
+                  const oppLg = LEAGUE_CONFIGS[oppClub.leagueId ?? activeLgId];
+                  const oppOrigin = oppClub.leagueId !== activeLgId ? `${oppLg.shortName}・${oppClub.division}` : oppClub.division;
                   return `対戦相手（${oppOrigin}）：${oppClub.desc}（${oppClub.tactics.formation} ／ 平均OVR ${oppAvg}）`;
                 })()}
               </p>
@@ -320,7 +340,7 @@ export const HomeView: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* シーズン終了＆ユース昇格パネル */
+        /* シーズン終了＆ユース昇格＆監督オファーパネル */
         <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800">
             <div>
@@ -329,26 +349,30 @@ export const HomeView: React.FC = () => {
                 <span>SEASON {game.season} FINISHED</span>
               </div>
               <h2 className="text-xl font-black text-white mt-0.5">
-                シーズン{game.season}終了！ 最終順位：{myDomDiv} {myRowIdx + 1}位（勝点 {myRow?.points ?? 0}）
+                シーズン{game.season}終了！ 最終順位：{activeLg.shortName}・{myDivLabel} {myRowIdx + 1}位（勝点 {myRow?.points ?? 0}）
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                {myDomDiv === 'D3' && myRowIdx < 2
+                {myDomDiv === 'D3' && hasD3 && myRowIdx < 2
                   ? '2位以内確定！来シーズンから2部（D2）へ自動昇格します。'
                   : myDomDiv === 'D2' && myRowIdx < 2
-                  ? '2位以内確定！来シーズンから1部（D1・プレミア）へ自動昇格します。'
-                  : myDomDiv === 'D1' && myRowIdx === 0
-                  ? 'D1リーグ優勝おめでとうございます！来季の国際大会出場権も獲得しました。'
-                  : '年次決算・昇降格・レンタル帰還を確認して次シーズンへ進みましょう。'}
+                  ? '2位以内確定！来シーズンから1部（D1）へ自動昇格します。'
+                  : myDomDiv === 'D1' && myRowIdx < activeLg.intlSlots
+                  ? `${myRowIdx === 0 ? 'リーグ優勝おめでとうございます！' : `上位${activeLg.intlSlots}位以内確定！`}来季のチャンピオンズカップ出場権を獲得しました。`
+                  : divCount === 1
+                  ? '年次決算・欧州大会出場枠・レンタル帰還を確認して次シーズンへ進みましょう。'
+                  : hasLowerDiv
+                  ? '年次決算・昇降格・レンタル帰還を確認して次シーズンへ進みましょう。'
+                  : '年次決算・レンタル帰還を確認して次シーズンへ進みましょう。'}
               </p>
               <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
                 <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-200">
-                  ロイヤル杯：{game.cupState?.championName ? `王者 ${game.cupState.championName}` : cupStatus}（自クラブ：{cupStatus}）
+                  {activeLg.cupName}：{game.cupState?.championName ? `王者 ${game.cupState.championName}` : cupStatus}（自クラブ：{cupStatus}）
                 </span>
                 <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/40 text-indigo-200">
                   チャンピオンズ杯：{game.intlState?.championName ? `王者 ${game.intlState.championName}` : intlStatus}（自クラブ：{intlStatus}）
                 </span>
               </div>
-              {graduatingU18Count > 0 && (
+              {graduatingU18Count > 0 && !targetClubId && (
                 <button
                   onClick={() => setActiveTab('academy')}
                   className="mt-2 inline-flex items-center gap-1 text-xs text-amber-300 hover:underline cursor-pointer"
@@ -360,53 +384,133 @@ export const HomeView: React.FC = () => {
             </div>
             <button
               onClick={() => {
-                proceedToNextSeason(selectedYouth);
+                const moveId = targetClubId && targetClubId !== myClub.id ? targetClubId : undefined;
+                proceedToNextSeason(moveId ? [] : selectedYouth, moveId);
                 setSelectedYouth([]);
+                setTargetClubId('');
               }}
-              className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shrink-0 cursor-pointer"
+              className={`px-5 py-2.5 rounded-lg font-bold text-sm shrink-0 cursor-pointer text-slate-950 ${
+                targetClubId && targetClubId !== myClub.id
+                  ? 'bg-amber-400 hover:bg-amber-300'
+                  : 'bg-emerald-500 hover:bg-emerald-400'
+              }`}
             >
-              決算・昇降格してシーズン{game.season + 1}開幕へ →
+              {targetClubId && targetClubId !== myClub.id
+                ? `${game.clubs[targetClubId]?.name ?? '新クラブ'} へ移籍して S${game.season + 1} 開幕へ →`
+                : `続投・決算してシーズン${game.season + 1}開幕へ →`}
             </button>
           </div>
 
-          <div className="space-y-2">
-            <div className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-emerald-400" />
-              オフシーズン特別昇格枠（HG対象・即トップ加入させたい選手を選択）
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-              {game.youthCandidates.map((yp) => {
-                const checked = selectedYouth.includes(yp.id);
-                const paRank = getPaRank(yp.potentialAbility);
-                return (
-                  <div
-                    key={yp.id}
-                    onClick={() => toggleYouth(yp.id)}
-                    className={`p-3 rounded-lg border cursor-pointer transition ${
-                      checked
-                        ? 'bg-emerald-500/15 border-emerald-400'
-                        : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">
-                        <span className="font-mono text-emerald-400 mr-1.5">{yp.mainPosition}</span>
-                        {yp.name}
-                      </span>
-                      <span className="font-mono font-bold text-sky-400">OVR {Math.round(yp.ovr)}</span>
-                    </div>
-                    <div className="text-slate-400 mt-1">
-                      {yp.age}歳 / {yp.heightCm}cm / {yp.archetype}
-                    </div>
-                    <div className="flex items-center justify-between mt-1.5 font-mono text-slate-300">
-                      <span>潜在評価: <b className="text-amber-400">{paRank}</b> (PA {yp.potentialAbility})</span>
-                      <span>{GROWTH_TYPE_LABELS[yp.growthType]}</span>
-                    </div>
+          {/* 監督就任オファー（任意移籍・解任なし） */}
+          {game.managerOffers && game.managerOffers.length > 0 && (
+            <div className="space-y-2 pb-2 border-b border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-amber-300">
+                  監督就任オファー（現監督評価：{game.managerReputation ?? 50}）
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  国内外のクラブから届いたオファーを受諾すると来季から指揮権が移行します（続投も自由）
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                <div
+                  onClick={() => setTargetClubId('')}
+                  className={`p-3 rounded-lg border cursor-pointer transition ${
+                    !targetClubId
+                      ? 'bg-emerald-500/15 border-emerald-400'
+                      : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">{myClub.name}（続投）</span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">現クラブ</span>
                   </div>
-                );
-              })}
+                  <div className="text-slate-400 mt-1">
+                    {activeLg.name}・{myDivLabel} ／ 名声 {myClub.reputation}
+                  </div>
+                  <div className="text-slate-300 mt-1">そのままチーム強化・育成を継続します。</div>
+                </div>
+                {game.managerOffers.map((off) => {
+                  const selected = targetClubId === off.clubId;
+                  const offLg = LEAGUE_CONFIGS[off.leagueId];
+                  const isAbroad = off.leagueId !== activeLgId;
+                  return (
+                    <div
+                      key={off.id}
+                      onClick={() => setTargetClubId(off.clubId)}
+                      className={`p-3 rounded-lg border cursor-pointer transition ${
+                        selected
+                          ? 'bg-amber-500/15 border-amber-400'
+                          : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white truncate">{off.clubName}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            isAbroad
+                              ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/40'
+                              : 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+                          }`}
+                        >
+                          {isAbroad ? '海外移籍' : '国内移籍'}
+                        </span>
+                      </div>
+                      <div className="text-slate-400 mt-1 font-mono">
+                        {offLg.name}・{offLg.divisionLabels[off.division] ?? off.division} ／ 名声 {off.reputation}
+                      </div>
+                      <div className="flex items-center justify-between mt-1 font-mono text-slate-300">
+                        <span>予算 <b className="text-sky-400">{formatMoney(off.budgetEurM)}</b></span>
+                        <span className="text-slate-400 font-sans">目標: {off.expectation}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-1 leading-snug">{off.reason}</div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
+
+          {!targetClubId && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                オフシーズン特別昇格枠（HG対象・即トップ加入させたい選手を選択）
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {game.youthCandidates.map((yp) => {
+                  const checked = selectedYouth.includes(yp.id);
+                  const paRank = getPaRank(yp.potentialAbility);
+                  return (
+                    <div
+                      key={yp.id}
+                      onClick={() => toggleYouth(yp.id)}
+                      className={`p-3 rounded-lg border cursor-pointer transition ${
+                        checked
+                          ? 'bg-emerald-500/15 border-emerald-400'
+                          : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white">
+                          <span className="font-mono text-emerald-400 mr-1.5">{yp.mainPosition}</span>
+                          {yp.name}
+                        </span>
+                        <span className="font-mono font-bold text-sky-400">OVR {Math.round(yp.ovr)}</span>
+                      </div>
+                      <div className="text-slate-400 mt-1">
+                        {yp.age}歳 / {yp.heightCm}cm / {yp.archetype}
+                      </div>
+                      <div className="flex items-center justify-between mt-1.5 font-mono text-slate-300">
+                        <span>潜在評価: <b className="text-amber-400">{paRank}</b> (PA {yp.potentialAbility})</span>
+                        <span>{GROWTH_TYPE_LABELS[yp.growthType]}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

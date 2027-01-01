@@ -1,6 +1,6 @@
 // 試合シミュレーションエンジン（10,000試合EPL統計キャリブレーション済み＋連続2Dプレー演出）
 import { getFixtureStageLabel } from './competitions';
-import { FORMATION_COORDS, FORMATIONS, MATCH_PARAMS } from './constants';
+import { FORMATION_COORDS, FORMATIONS, LEAGUE_CONFIGS, MATCH_PARAMS } from './constants';
 import { autoPickLineup, clamp, getAptitudeMultiplier, pick } from './generator';
 import { buildHighlightClip, type HighlightPattern } from './highlight';
 import { getSkillLevel, getSkillPower, toPlusSkill } from './skills';
@@ -384,7 +384,12 @@ export function createLiveMatch(
     division: fixture.division ?? home.division,
     round: fixture.round,
     competition: fixture.competition ?? 'league',
-    stageLabel: getFixtureStageLabel(fixture),
+    stageLabel: getFixtureStageLabel(
+      fixture,
+      clubs[fixture.homeClubId]?.leagueId
+        ? LEAGUE_CONFIGS[clubs[fixture.homeClubId].leagueId]?.cupName
+        : undefined
+    ),
     isKnockout: Boolean(fixture.isKnockout),
     neutralVenue: Boolean(fixture.neutralVenue),
     extraTime: false,

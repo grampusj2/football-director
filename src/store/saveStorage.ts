@@ -1,8 +1,10 @@
-// ブラウザ永続化ユーティリティ（localStorage + IndexedDB二重保存 + 進行中試合・タブ復元）
+// ブラウザ永続化ユーティリティ（IndexedDBメイン保存 + 直列書き込みキュー + localStorage軽量サマリー）
 import { getPendingEventLabel } from '../engine/competitions';
-import type { GameState, LiveMatchState } from '../engine/types';
+import { LEAGUE_CONFIGS } from '../engine/constants';
+import type { GameState, LeagueId, LiveMatchState } from '../engine/types';
 
-export const STORAGE_KEY = 'football_director_save_v1';
+export const STORAGE_KEY = 'football_director_save_v1'; // レガシー移行元
+const SUMMARY_KEY = 'football_director_summary_v4';
 const TAB_KEY = 'football_director_active_tab_v1';
 const MATCH_KEY = 'football_director_active_match_v1';
 const EXPLICIT_TITLE_KEY = 'football_director_on_title';
@@ -13,11 +15,14 @@ const IDB_KEY = 'primary';
 
 export interface SavedCareerSummary {
   clubName: string;
+  leagueId?: LeagueId;
   division: string;
   season: number;
   round: number;
   pendingLabel?: string;
 }
+
+let writeQueue: Promise<void> = Promise.resolve();
 
 function openIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -38,33 +43,41 @@ function openIdb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveToIndexedDb(json: string): Promise<void> {
-  const db = await openIdb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(json, IDB_KEY);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-    } catch {
+function writeIdbOnce(json: string): Promise<void> {
+  return openIdb().then((db) => {
+    if (!db) return;
+    return new Promise<void>((resolve) => {
       try {
-        db.close();
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(json, IDB_KEY);
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve();
+        };
       } catch {
-        // ignore
+        try {
+          db.close();
+        } catch {
+          // ignore
+        }
+        resolve();
       }
-      resolve();
-    }
+    });
   });
 }
 
+/** 連打時の競合を防ぐ直列キュー付きIndexedDB保存 */
+export function saveToIndexedDb(json: string): Promise<void> {
+  writeQueue = writeQueue.then(() => writeIdbOnce(json)).catch(() => {});
+  return writeQueue;
+}
+
 export async function loadFromIndexedDb(): Promise<string | null> {
+  await writeQueue;
   const db = await openIdb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -88,6 +101,14 @@ export async function loadFromIndexedDb(): Promise<string | null> {
       resolve(null);
     }
   });
+}
+
+export function clearLegacyLocalSave(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function setExplicitTitleFlag(onTitle: boolean): void {
@@ -129,7 +150,6 @@ export function saveActiveMatchStorage(match: LiveMatchState | null): void {
       localStorage.removeItem(MATCH_KEY);
       return;
     }
-    // ハイライト演出用の一時クリップは再読み込み時に不要なため除いて軽量保存
     const snapshot: LiveMatchState = {
       ...match,
       activeHighlight: null,
@@ -159,20 +179,37 @@ export function extractSummaryFromGame(g: GameState | null | undefined): SavedCa
   if (!g || !g.clubs || !g.playerClubId) return null;
   const club = g.clubs[g.playerClubId];
   if (!club) return null;
+  const lgId = g.activeLeagueId ?? club.leagueId ?? 'ENG';
+  const cupName = LEAGUE_CONFIGS[lgId]?.cupName;
   return {
     clubName: club.name,
+    leagueId: lgId,
     division: club.division,
     season: g.season || 1,
     round: g.round || 1,
-    pendingLabel: g.pendingEvent ? getPendingEventLabel(g.pendingEvent) : undefined,
+    pendingLabel: g.pendingEvent ? getPendingEventLabel(g.pendingEvent, cupName) : undefined,
   };
+}
+
+export function saveSummaryStorage(summary: SavedCareerSummary | null): void {
+  try {
+    if (!summary) {
+      localStorage.removeItem(SUMMARY_KEY);
+      return;
+    }
+    localStorage.setItem(SUMMARY_KEY, JSON.stringify(summary));
+  } catch {
+    // ignore
+  }
 }
 
 export function readSavedSummarySync(): SavedCareerSummary | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
+    const v4 = localStorage.getItem(SUMMARY_KEY);
+    if (v4) return JSON.parse(v4) as SavedCareerSummary;
+    const legacy = localStorage.getItem(STORAGE_KEY);
+    if (!legacy) return null;
+    const parsed = JSON.parse(legacy) as GameState;
     return extractSummaryFromGame(parsed);
   } catch {
     return null;

@@ -137,10 +137,12 @@ export function generateAcademyProspect(opts: {
 /** 初期ゲーム開始時に自クラブのU-18アカデミー生（6名）を生成 */
 export function createInitialAcademySquad(club: Club): Player[] {
   const styles: ScoutSearchStyle[] = ['speedster', 'technician', 'physical_beast', 'defender', 'goalkeeper', 'any'];
+  const homeReg: Region = club.homeRegion ?? (club.leagueId === 'ENG' ? 'ENG' : 'WEU');
+  const altReg: Region = homeReg === 'ENG' ? 'WEU' : 'SAM';
   return styles.map((style) => {
     const prosp = generateAcademyProspect({
       clubId: club.id,
-      region: Math.random() < 0.72 ? 'ENG' : 'WEU',
+      region: Math.random() < 0.72 ? homeReg : altReg,
       style,
       youthLv: club.facilities.youthLv,
       scoutLv: club.facilities.scoutLv,

@@ -37,7 +37,10 @@ export const AcademyView: React.FC = () => {
     setSelectedPlayerId,
   } = useGameStore();
 
-  const [region, setRegion] = useState<Region>('ENG');
+  const [region, setRegion] = useState<Region>(() => {
+    const c = game ? game.clubs[game.playerClubId] : null;
+    return c?.homeRegion ?? 'ENG';
+  });
   const [style, setStyle] = useState<ScoutSearchStyle>('any');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmReleaseId, setConfirmReleaseId] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export const AcademyView: React.FC = () => {
     (a, b) => REGION_UNLOCK_LV[a] - REGION_UNLOCK_LV[b] || REGION_CONFIG[a].scoutCostEurM - REGION_CONFIG[b].scoutCostEurM
   );
   const unlockedRegions = allRegions.filter((r) => REGION_UNLOCK_LV[r] <= scoutLv);
-  const activeRegion: Region = unlockedRegions.includes(region) ? region : unlockedRegions[0] || 'ENG';
+  const activeRegion: Region = unlockedRegions.includes(region) ? region : unlockedRegions[0] || club.homeRegion || 'ENG';
   const activeRegCfg = REGION_CONFIG[activeRegion];
 
   const flash = (type: 'ok' | 'err', text: string) => {

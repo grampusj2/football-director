@@ -1,5 +1,4 @@
-import { formatMoney } from "./constants";
-// リーグ日程・順位表・週進行・高速オート進行・カップ/国際大会・3部昇降格・シーズン遷移エンジン
+// リーグ日程・順位表・週進行・階層化シミュレーション・移籍ウィンドウ・昇降格・監督移籍エンジン
 import { createInitialAcademySquad, processSeasonEndAcademy, processWeeklyAcademy } from './academy';
 import {
   advanceDomesticCupAfterStage,
@@ -10,8 +9,9 @@ import {
   initDomesticCup,
   initInternationalCup,
   MIDWEEK_SCHEDULE,
-  selectInitialIntlQualifiers,
+  selectIntlQualifiersFromWorld,
 } from './competitions';
+import { formatMoney, LEAGUE_CONFIGS, LEAGUE_ORDER } from './constants';
 import {
   assignUniqueSquadNumber,
   autoPickLineup,
@@ -32,11 +32,20 @@ import {
 } from './growth';
 import { simulateFixtureFast } from './match';
 import {
+  executePendingTransfers,
   generateTransferMarket,
   maybeGenerateIncomingOffers,
   mergeMarketWithWatchlist,
+  processCpuTransferWindow,
   processLoanedOutPlayersWeekly,
 } from './transfer';
+import {
+  generateManagerOffers,
+  groupPlayersByClub,
+  initLightLeague,
+  processLightLeaguesSeasonEnd,
+  simulateLightLeaguesRound,
+} from './worldSim';
 import type {
   AutoSimDigest,
   Club,
@@ -45,12 +54,18 @@ import type {
   Fixture,
   GameState,
   IntlStage,
+  LeagueId,
+  LightLeagueState,
   LiveMatchState,
+  ManagerHistoryEntry,
+  ManagerOffer,
   NewsItem,
   PendingMidweekEvent,
+  PendingTransfer,
   Player,
   Position,
   StandingsRow,
+  TransferRecord,
 } from './types';
 
 /** 12クラブの2回戦総当たり（22節）日程を生成（サークル法） */
@@ -99,16 +114,25 @@ export function generateDoubleRoundRobin(
   return [...firstHalf, ...secondHalf];
 }
 
-/** 順位表の算出（リーグ戦のみ集計） */
+/** 順位表の算出（選択国のリーグ戦のみ集計） */
 export function computeStandings(
   division: DomesticDivision,
   clubs: Record<string, Club>,
   fixtures: Fixture[],
-  season: number
+  season: number,
+  leagueId?: LeagueId
 ): StandingsRow[] {
+  let targetLeague = leagueId;
+  if (!targetLeague) {
+    const sample = fixtures.find(
+      (f) => f.season === season && (!f.competition || f.competition === 'league') && f.division === division
+    );
+    targetLeague = sample ? clubs[sample.homeClubId]?.leagueId : 'ENG';
+  }
   const map = new Map<string, StandingsRow>();
   for (const c of Object.values(clubs)) {
     if (c.division !== division) continue;
+    if (targetLeague && c.leagueId !== targetLeague) continue;
     map.set(c.id, {
       clubId: c.id,
       clubName: c.name,
@@ -236,6 +260,9 @@ export function resolveMidweekStage(opts: {
   const stageFixtures = fixtures.filter(
     (f) => f.season === season && f.competition === slot.competition && f.stage === slot.stage
   );
+  if (stageFixtures.length === 0) {
+    return { cupState: opts.cupState, intlState: opts.intlState };
+  }
   const participantClubIds = new Set<string>();
 
   if (completedUserMatch) {
@@ -253,10 +280,7 @@ export function resolveMidweekStage(opts: {
       playedMap: midweekPlayedMap,
     });
     const myClub = clubs[playerClubId];
-    if (
-      myClub &&
-      (completedUserMatch.homeClubId === playerClubId || completedUserMatch.neutralVenue)
-    ) {
+    if (myClub && (completedUserMatch.homeClubId === playerClubId || completedUserMatch.neutralVenue)) {
       const baseGate = slot.competition === 'intl' ? 1.8 : 0.45;
       const mult = completedUserMatch.neutralVenue ? 1.35 : 0.85 + myClub.facilities.stadiumLv * 0.25;
       myClub.budgetEurM = Math.round((myClub.budgetEurM + baseGate * mult) * 10) / 10;
@@ -281,12 +305,11 @@ export function resolveMidweekStage(opts: {
     });
   }
 
-  // 出場したクラブの選手へ疲労・小幅成長、温存選手へ休養回復を適用
+  const byClub = groupPlayersByClub(players);
   for (const cid of participantClubIds) {
     const c = clubs[cid];
     if (!c) continue;
-    const squad = Object.values(players).filter((p) => p.clubId === cid);
-    applyMidweekMatchAftermath({ club: c, squad, playedMap: midweekPlayedMap });
+    applyMidweekMatchAftermath({ club: c, squad: byClub.get(cid) ?? [], playedMap: midweekPlayedMap });
   }
 
   let nextCup = opts.cupState;
@@ -319,48 +342,172 @@ export function resolveMidweekStage(opts: {
   return { cupState: nextCup, intlState: nextIntl };
 }
 
-/** 新規ゲームワールド生成（国内36クラブ3部制＋海外強豪12クラブ＋カップ＆国際大会） */
+function buildActiveLeagueFixtures(season: number, activeLeagueId: LeagueId, clubs: Record<string, Club>): Fixture[] {
+  const cfg = LEAGUE_CONFIGS[activeLeagueId];
+  const out: Fixture[] = [];
+  for (const div of cfg.divisions) {
+    const ids = Object.values(clubs)
+      .filter((c) => c.leagueId === activeLeagueId && c.division === div)
+      .map((c) => c.id);
+    if (ids.length >= 2) {
+      out.push(...generateDoubleRoundRobin(season, div, ids));
+    }
+  }
+  return out;
+}
+
+function finalizeSeasonEndState(opts: {
+  clubs: Record<string, Club>;
+  fixtures: Fixture[];
+  season: number;
+  activeLeagueId: LeagueId;
+  playerClubId: string;
+  cupState: GameState['cupState'];
+  intlState: GameState['intlState'];
+  managerReputation: number;
+  newsOut: NewsItem[];
+}): { youthCandidates: Player[]; managerOffers: ManagerOffer[] } {
+  const { clubs, fixtures, season, activeLeagueId, playerClubId, cupState, intlState, managerReputation, newsOut } = opts;
+  const myClub = clubs[playerClubId];
+  const myDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
+  const myTable = computeStandings(myDiv, clubs, fixtures, season, activeLeagueId);
+  const myRank = Math.max(1, myTable.findIndex((r) => r.clubId === playerClubId) + 1);
+  const wonTitle = myRank === 1 || cupState.championId === playerClubId || intlState.championId === playerClubId;
+  const youthCandidates = generateYouthBatch(myClub.id, myClub.facilities.youthLv);
+  const managerOffers = generateManagerOffers({
+    clubs,
+    playerClubId,
+    activeLeagueId,
+    managerReputation,
+    playerRank: myRank,
+    wonTitle,
+  });
+  newsOut.push({
+    id: nextId('news'),
+    season,
+    round: 22,
+    category: 'youth',
+    title: `シーズン${season}全日程終了！最終結果確定`,
+    detail: `順位賞金・昇降格・特別昇格候補・監督就任オファーを確認して次シーズンへ進みましょう。`,
+  });
+  return { youthCandidates, managerOffers };
+}
+
+function runWinterWindowIfNeeded(opts: {
+  prevRound: number;
+  nextRound: number;
+  nextPendingEvent: PendingMidweekEvent | null;
+  clubs: Record<string, Club>;
+  players: Record<string, Player>;
+  pendingTransfers: PendingTransfer[];
+  transferLog: TransferRecord[];
+  season: number;
+  playerClubId: string;
+  prevMarket: GameState['transferMarket'];
+  newsOut: NewsItem[];
+}): {
+  pendingTransfers: PendingTransfer[];
+  transferMarket: GameState['transferMarket'];
+} {
+  const { prevRound, nextRound, nextPendingEvent, clubs, players, transferLog, season, playerClubId, prevMarket, newsOut } = opts;
+  let pendingTransfers = opts.pendingTransfers;
+  let transferMarket = prevMarket;
+  if (prevRound < 11 && nextRound >= 11 && !nextPendingEvent) {
+    const myClub = clubs[playerClubId];
+    const myDomDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
+    pendingTransfers = executePendingTransfers({
+      pendingTransfers,
+      targetWindow: 'winter',
+      clubs,
+      players,
+      transferLog,
+      season,
+      round: nextRound,
+      playerClubId,
+      newsOut,
+    });
+    processCpuTransferWindow({
+      window: 'winter',
+      clubs,
+      players,
+      playerClubId,
+      pendingTransfers,
+      transferLog,
+      season,
+      round: nextRound,
+      newsOut,
+    });
+    transferMarket = mergeMarketWithWatchlist(
+      prevMarket,
+      generateTransferMarket(myClub.facilities.scoutLv, myDomDiv)
+    );
+    newsOut.push({
+      id: nextId('news'),
+      season,
+      round: nextRound,
+      category: 'transfer',
+      title: '冬の移籍ウィンドウが開幕！（第11〜14節）',
+      detail: '即時補強・レンタル獲得が可能です。事前合意済みの選手も合流しました。',
+    });
+  }
+  return { pendingTransfers, transferMarket };
+}
+
+/** 新規ゲームワールド生成（欧州6リーグ・全144クラブ：選択国フル＋他5カ国軽量） */
 export function createNewGame(
   playerClubId: string,
   customClub?: import('./constants').ClubMaster
 ): GameState {
   const effectiveClubId = customClub ? customClub.id : playerClubId;
-  const { clubs, players } = createInitialClubsAndPlayers(customClub);
-  const d1Ids = Object.values(clubs).filter((c) => c.division === 'D1').map((c) => c.id);
-  const d2Ids = Object.values(clubs).filter((c) => c.division === 'D2').map((c) => c.id);
-  const d3Ids = Object.values(clubs).filter((c) => c.division === 'D3').map((c) => c.id);
+  const master = customClub ?? undefined;
+  const tempClubs = createInitialClubsAndPlayers(master, master?.leagueId);
+  // 指定されたplayerClubIdの実際のleagueIdを特定（ENG以外から開始された場合に25名構成へ揃える）
+  const detectedLeague: LeagueId =
+    master?.leagueId ?? tempClubs.clubs[effectiveClubId]?.leagueId ?? 'ENG';
+  const { clubs, players } =
+    detectedLeague === (master?.leagueId ?? 'ENG')
+      ? tempClubs
+      : createInitialClubsAndPlayers(master, detectedLeague);
 
-  const cupInit = initDomesticCup(1, clubs);
-  const intlInit = initInternationalCup(1, selectInitialIntlQualifiers(clubs), clubs);
+  const cupInit = initDomesticCup(1, clubs, detectedLeague);
+  const lightLeagues: Partial<Record<LeagueId, LightLeagueState>> = {};
+  for (const lgId of LEAGUE_ORDER) {
+    if (lgId === detectedLeague) continue;
+    lightLeagues[lgId] = initLightLeague(lgId, 1, clubs);
+  }
+  const intlQualifiers = selectIntlQualifiersFromWorld({ clubs, activeLeagueId: detectedLeague, lightLeagues });
+  const intlInit = initInternationalCup(1, intlQualifiers, clubs);
+
   const fixtures: Fixture[] = [
-    ...generateDoubleRoundRobin(1, 'D1', d1Ids),
-    ...generateDoubleRoundRobin(1, 'D2', d2Ids),
-    ...generateDoubleRoundRobin(1, 'D3', d3Ids),
+    ...buildActiveLeagueFixtures(1, detectedLeague, clubs),
     ...cupInit.fixtures,
     ...intlInit.fixtures,
   ];
 
   const myClub = clubs[effectiveClubId];
+  const lgCfg = LEAGUE_CONFIGS[detectedLeague];
   const academyPlayers = createInitialAcademySquad(myClub);
   const myDomDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
   const transferMarket = generateTransferMarket(myClub.facilities.scoutLv, myDomDiv);
 
   return {
-    version: 3,
+    version: 4,
     season: 1,
     round: 1,
+    activeLeagueId: detectedLeague,
     playerClubId: effectiveClubId,
     clubs,
     players,
     fixtures,
+    lightLeagues,
     news: [
       {
         id: nextId('news'),
         season: 1,
         round: 1,
         category: 'season',
-        title: `${myClub.name} 監督に就任！`,
-        detail: `${myClub.isCustom ? '新設クラブとして歴史の1ページ目を刻む' : ''}${myClub.division}リーグ全22節が開幕。国内3部・ロイヤルカップ・チャンピオンズカップの頂点を目指しましょう。`,
+        title: `${myClub.name}（${lgCfg.name}）監督に就任！`,
+        detail: `${myClub.isCustom ? '新設クラブとして歴史の1ページ目を刻む。' : ''}${lgCfg.divisionLabels[myDomDiv] ?? myDomDiv}全22節・${lgCfg.cupName}・チャンピオンズカップの頂点を目指しましょう。`,
       },
     ],
     archives: [],
@@ -375,14 +522,19 @@ export function createNewGame(
     academyProspects: [],
     transferMarket,
     incomingOffers: [],
+    pendingTransfers: [],
+    transferLog: [],
     freeScoutsLeft: myClub.facilities.scoutLv,
     clubScoutLevels: {},
+    managerReputation: clamp(Math.round(myClub.reputation - 4), 32, 90),
+    managerOffers: [],
+    managerHistory: [],
     autoRotateOnSim: true,
     lastAutoDigest: null,
   };
 }
 
-/** 1試合（リーグ節 または ミッドウィークのカップ/国際戦）反映＋育成処理 */
+/** 1試合（リーグ節 または ミッドウィークのカップ/国際戦）反映＋軽量5リーグ進行＋育成処理 */
 export function commitRoundResults(
   prevState: GameState,
   completedUserMatch: LiveMatchState
@@ -393,16 +545,21 @@ export function commitRoundResults(
   const clubs: Record<string, Club> = structuredClone(prevState.clubs);
   const players: Record<string, Player> = structuredClone(prevState.players);
   const fixtures: Fixture[] = structuredClone(prevState.fixtures);
+  const lightLeagues: Partial<Record<LeagueId, LightLeagueState>> = structuredClone(prevState.lightLeagues ?? {});
+  let pendingTransfers: PendingTransfer[] = structuredClone(prevState.pendingTransfers ?? []);
+  const transferLog: TransferRecord[] = structuredClone(prevState.transferLog ?? []);
   const newsOut: NewsItem[] = [];
   const season = prevState.season;
+  const activeLeagueId = prevState.activeLeagueId ?? clubs[prevState.playerClubId]?.leagueId ?? 'ENG';
   const myClub = clubs[prevState.playerClubId];
-  const myDomDiv: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
 
   let nextCupState = prevState.cupState;
   let nextIntlState = prevState.intlState;
   let nextPendingEvent: PendingMidweekEvent | null = null;
   let nextRound = prevState.round;
   let youthCandidates = prevState.youthCandidates;
+  let managerOffers = prevState.managerOffers ?? [];
+  let transferMarket = prevState.transferMarket;
 
   // ========== 分岐A: ミッドウィーク（国内カップ / 国際大会） ==========
   if (prevState.pendingEvent) {
@@ -422,11 +579,10 @@ export function commitRoundResults(
     nextCupState = resolved.cupState;
     nextIntlState = resolved.intlState;
 
-    // CPUクラブの最適スタメン更新
+    const byClub = groupPlayersByClub(players);
     for (const c of Object.values(clubs)) {
-      if (c.id === prevState.playerClubId) continue;
-      const squad = Object.values(players).filter((p) => p.clubId === c.id);
-      const { lineupIds, benchIds } = autoPickLineup(squad, c.tactics.formation);
+      if (c.id === prevState.playerClubId || c.leagueId !== activeLeagueId) continue;
+      const { lineupIds, benchIds } = autoPickLineup(byClub.get(c.id) ?? [], c.tactics.formation);
       c.tactics.lineupIds = lineupIds;
       c.tactics.benchIds = benchIds;
     }
@@ -434,16 +590,36 @@ export function commitRoundResults(
     nextPendingEvent = null;
     nextRound = slot.anchorRound + 1;
 
+    const winRes = runWinterWindowIfNeeded({
+      prevRound: prevState.round,
+      nextRound,
+      nextPendingEvent,
+      clubs,
+      players,
+      pendingTransfers,
+      transferLog,
+      season,
+      playerClubId: prevState.playerClubId,
+      prevMarket: transferMarket,
+      newsOut,
+    });
+    pendingTransfers = winRes.pendingTransfers;
+    transferMarket = winRes.transferMarket;
+
     if (nextRound > 22) {
-      youthCandidates = generateYouthBatch(myClub.id, myClub.facilities.youthLv);
-      newsOut.push({
-        id: nextId('news'),
+      const fin = finalizeSeasonEndState({
+        clubs,
+        fixtures,
         season,
-        round: 22,
-        category: 'youth',
-        title: `シーズン${season}全日程が終了！最終結果確定`,
-        detail: `シーズン終了です。順位賞金・昇降格・カップ結果を確認して次シーズンへ進みましょう。`,
+        activeLeagueId,
+        playerClubId: prevState.playerClubId,
+        cupState: nextCupState,
+        intlState: nextIntlState,
+        managerReputation: prevState.managerReputation ?? 50,
+        newsOut,
       });
+      youthCandidates = fin.youthCandidates;
+      managerOffers = fin.managerOffers;
     }
 
     return {
@@ -452,12 +628,17 @@ export function commitRoundResults(
       clubs,
       players,
       fixtures,
+      lightLeagues,
       cupState: nextCupState,
       intlState: nextIntlState,
       pendingEvent: nextPendingEvent,
-      news: [...newsOut, ...prevState.news].slice(0, 80),
+      news: [...newsOut, ...prevState.news].slice(0, 60),
       currentRoundPlayed: false,
       youthCandidates,
+      managerOffers,
+      transferMarket,
+      pendingTransfers,
+      transferLog: transferLog.slice(0, 120),
     };
   }
 
@@ -477,15 +658,13 @@ export function commitRoundResults(
     playedMap,
   });
 
-  // ホーム試合なら入場料収入を予算へ加算（3部対応＋スタジアムLv連動）
   if (completedUserMatch.homeClubId === myClub.id) {
-    const baseGate =
-      myClub.division === 'D1' ? 1.4 : myClub.division === 'D2' ? 0.55 : 0.28;
+    const baseGate = myClub.division === 'D1' ? 1.4 : myClub.division === 'D2' ? 0.55 : 0.28;
     const gateEurM = baseGate * (0.85 + myClub.facilities.stadiumLv * 0.25);
     myClub.budgetEurM = Math.round((myClub.budgetEurM + gateEurM) * 10) / 10;
   }
 
-  // 2. 今節のその他リーグ全試合を一括シミュレート（D1/D2/D3計17試合）
+  // 2. 今節の選択国その他リーグ戦を一括シミュレート
   const otherFixtures = fixtures.filter(
     (f) =>
       f.season === season &&
@@ -507,35 +686,39 @@ export function commitRoundResults(
     });
   }
 
-  // 海外強豪クラブ(INTL)は国内リーグに出ないため、仮想の各国リーグ出場を与えて長期衰えを防止
+  // 2.5 非選択5カ国を軽量シミュレート（レンタル放出若手は毎節実戦成長！）
+  simulateLightLeaguesRound({
+    lightLeagues,
+    activeLeagueId,
+    clubs,
+    players,
+    playerClubId: prevState.playerClubId,
+    season,
+    round,
+    newsOut,
+  });
+
+  // 3. 選択国の全選手（フル管理）の週間育成・成長・衰え・疲労回復
+  const byClub = groupPlayersByClub(players);
   for (const c of Object.values(clubs)) {
-    if (c.division !== 'INTL') continue;
-    for (const pid of c.tactics.lineupIds) {
-      if (!playedMap.has(pid)) {
-        playedMap.set(pid, { minutes: 75, rating: 6.9 });
-      }
+    if (c.leagueId !== activeLeagueId) continue;
+    for (const p of byClub.get(c.id) ?? []) {
+      if (p.isLoanedOut) continue;
+      const playInfo = playedMap.get(p.id);
+      processWeeklyPlayerDevelopment({
+        player: p,
+        club: c,
+        playedMinutes: playInfo?.minutes ?? 0,
+        matchRating: playInfo?.rating,
+        season,
+        round,
+        isPlayerClub: c.id === prevState.playerClubId,
+        newsOut,
+      });
     }
   }
 
-  // 3. 全クラブ全選手（レンタル放出除く）の週間育成・成長・衰え・疲労回復
-  for (const p of Object.values(players)) {
-    if (p.isLoanedOut) continue;
-    const club = clubs[p.clubId];
-    if (!club) continue;
-    const playInfo = playedMap.get(p.id);
-    processWeeklyPlayerDevelopment({
-      player: p,
-      club,
-      playedMinutes: playInfo?.minutes ?? 0,
-      matchRating: playInfo?.rating,
-      season,
-      round,
-      isPlayerClub: club.id === prevState.playerClubId,
-      newsOut,
-    });
-  }
-
-  // 4. 自クラブのレンタル武者修行選手を進行
+  // 4. 互換：旧レンタル武者修行選手
   processLoanedOutPlayersWeekly({
     players,
     club: myClub,
@@ -559,55 +742,51 @@ export function commitRoundResults(
     newsOut,
   });
 
-  // 6. 他クラブからの引き抜きオファー抽選＆冬ウィンドウ（第12節）での市場リフレッシュ
+  // 6. 他クラブからの引き抜きオファー抽選
   const incomingOffers = maybeGenerateIncomingOffers({
     clubs,
     players,
     playerClubId: prevState.playerClubId,
     existingOffers: prevState.incomingOffers.filter((o) => {
       const target = players[o.playerId];
-      return target && target.clubId === prevState.playerClubId && !target.isLoanedOut;
+      return target && target.clubId === prevState.playerClubId && !target.isLoanedOut && !target.loanFromClubId;
     }),
     season,
     round,
     newsOut,
   });
-  const transferMarket =
-    round === 11
-      ? mergeMarketWithWatchlist(
-          prevState.transferMarket,
-          generateTransferMarket(myClub.facilities.scoutLv, myDomDiv)
-        )
-      : prevState.transferMarket;
 
-  // 7. ミッドウィーク大会（国内カップ・国際大会）の判定
+  // 7. ミッドウィーク大会（国内カップ・国際大会）の判定（存在しないステージは安全スキップ）
   const slot = MIDWEEK_SCHEDULE[round];
   if (slot) {
-    const userHasMidweekMatch = fixtures.some(
-      (f) =>
-        f.season === season &&
-        !f.played &&
-        f.competition === slot.competition &&
-        f.stage === slot.stage &&
-        (f.homeClubId === prevState.playerClubId || f.awayClubId === prevState.playerClubId)
+    const stageFixtures = fixtures.filter(
+      (f) => f.season === season && !f.played && f.competition === slot.competition && f.stage === slot.stage
     );
-    if (userHasMidweekMatch) {
-      nextPendingEvent = slot;
-      nextRound = round;
+    if (stageFixtures.length > 0) {
+      const userHasMidweekMatch = stageFixtures.some(
+        (f) => f.homeClubId === prevState.playerClubId || f.awayClubId === prevState.playerClubId
+      );
+      if (userHasMidweekMatch) {
+        nextPendingEvent = slot;
+        nextRound = round;
+      } else {
+        const resolved = resolveMidweekStage({
+          slot,
+          clubs,
+          players,
+          fixtures,
+          cupState: prevState.cupState,
+          intlState: prevState.intlState,
+          season,
+          playerClubId: prevState.playerClubId,
+          newsOut,
+        });
+        nextCupState = resolved.cupState;
+        nextIntlState = resolved.intlState;
+        nextPendingEvent = null;
+        nextRound = round + 1;
+      }
     } else {
-      const resolved = resolveMidweekStage({
-        slot,
-        clubs,
-        players,
-        fixtures,
-        cupState: prevState.cupState,
-        intlState: prevState.intlState,
-        season,
-        playerClubId: prevState.playerClubId,
-        newsOut,
-      });
-      nextCupState = resolved.cupState;
-      nextIntlState = resolved.intlState;
       nextPendingEvent = null;
       nextRound = round + 1;
     }
@@ -616,25 +795,45 @@ export function commitRoundResults(
     nextRound = round + 1;
   }
 
-  // 8. CPUクラブは次戦の最適スタメンへ自動更新
+  // 7.5 冬移籍ウィンドウ開幕処理（事前合意執行＋CPU間移籍＋世界市場更新）
+  const winRes = runWinterWindowIfNeeded({
+    prevRound: round,
+    nextRound,
+    nextPendingEvent,
+    clubs,
+    players,
+    pendingTransfers,
+    transferLog,
+    season,
+    playerClubId: prevState.playerClubId,
+    prevMarket: transferMarket,
+    newsOut,
+  });
+  pendingTransfers = winRes.pendingTransfers;
+  transferMarket = winRes.transferMarket;
+
+  // 8. 選択国CPUクラブは次戦の最適スタメンへ自動更新
   for (const c of Object.values(clubs)) {
-    if (c.id === prevState.playerClubId) continue;
-    const squad = Object.values(players).filter((p) => p.clubId === c.id);
-    const { lineupIds, benchIds } = autoPickLineup(squad, c.tactics.formation);
+    if (c.id === prevState.playerClubId || c.leagueId !== activeLeagueId) continue;
+    const { lineupIds, benchIds } = autoPickLineup(byClub.get(c.id) ?? [], c.tactics.formation);
     c.tactics.lineupIds = lineupIds;
     c.tactics.benchIds = benchIds;
   }
 
   if (nextRound > 22 && !nextPendingEvent) {
-    youthCandidates = generateYouthBatch(myClub.id, myClub.facilities.youthLv);
-    newsOut.push({
-      id: nextId('news'),
+    const fin = finalizeSeasonEndState({
+      clubs,
+      fixtures,
       season,
-      round: 22,
-      category: 'youth',
-      title: `シーズン${season}全22節が終了！最終順位確定`,
-      detail: `シーズン終了です。順位賞金・昇降格・アカデミー昇格を確認して次シーズンへ進みましょう。`,
+      activeLeagueId,
+      playerClubId: prevState.playerClubId,
+      cupState: nextCupState,
+      intlState: nextIntlState,
+      managerReputation: prevState.managerReputation ?? 50,
+      newsOut,
     });
+    youthCandidates = fin.youthCandidates;
+    managerOffers = fin.managerOffers;
   }
 
   return {
@@ -643,10 +842,11 @@ export function commitRoundResults(
     clubs,
     players,
     fixtures,
+    lightLeagues,
     cupState: nextCupState,
     intlState: nextIntlState,
     pendingEvent: nextPendingEvent,
-    news: [...newsOut, ...prevState.news].slice(0, 80),
+    news: [...newsOut, ...prevState.news].slice(0, 60),
     currentRoundPlayed: false,
     youthCandidates,
     academyPlayers: academyRes.academyPlayers,
@@ -654,6 +854,9 @@ export function commitRoundResults(
     academyProspects: academyRes.academyProspects,
     transferMarket,
     incomingOffers,
+    pendingTransfers,
+    transferLog: transferLog.slice(0, 120),
+    managerOffers,
     freeScoutsLeft: myClub.facilities.scoutLv,
   };
 }
@@ -662,17 +865,18 @@ export function commitRoundResults(
 export function autoSimulateRounds(prevState: GameState, maxSteps: number): GameState {
   if (prevState.round > 22 && !prevState.pendingEvent) return prevState;
   const myClubId = prevState.playerClubId;
+  const activeLeagueId = prevState.activeLeagueId ?? prevState.clubs[myClubId].leagueId;
   const rawDiv = prevState.clubs[myClubId].division;
   const div: DomesticDivision = rawDiv === 'INTL' ? 'D1' : rawDiv;
   const fromRound = prevState.round;
   const rankBefore =
-    computeStandings(div, prevState.clubs, prevState.fixtures, prevState.season).findIndex(
+    computeStandings(div, prevState.clubs, prevState.fixtures, prevState.season, activeLeagueId).findIndex(
       (r) => r.clubId === myClubId
     ) + 1;
 
   const ovrBeforeMap = new Map<string, { name: string; pos: Player['mainPosition']; ovr: number; isAcademy?: boolean }>();
   for (const p of Object.values(prevState.players)) {
-    if (p.clubId === myClubId) {
+    if (p.clubId === myClubId || p.loanFromClubId === myClubId) {
       ovrBeforeMap.set(p.id, { name: p.name, pos: p.mainPosition, ovr: p.ovr });
     }
   }
@@ -688,7 +892,7 @@ export function autoSimulateRounds(prevState: GameState, maxSteps: number): Game
   while ((cur.round <= 22 || cur.pendingEvent !== null) && stepsDone < maxSteps) {
     if (cur.autoRotateOnSim) {
       const myClub = cur.clubs[myClubId];
-      const squad = Object.values(cur.players).filter((p) => p.clubId === myClubId);
+      const squad = Object.values(cur.players).filter((p) => p.clubId === myClubId && !p.isAcademy);
       const { lineupIds, benchIds } = autoPickLineup(squad, myClub.tactics.formation);
       cur = {
         ...cur,
@@ -725,11 +929,11 @@ export function autoSimulateRounds(prevState: GameState, maxSteps: number): Game
   const seasonFinished = cur.round > 22 && !cur.pendingEvent;
   const toRound = Math.min(22, cur.pendingEvent ? cur.round : Math.max(fromRound, cur.round - 1));
   const rankAfter =
-    computeStandings(div, cur.clubs, cur.fixtures, cur.season).findIndex((r) => r.clubId === myClubId) + 1;
+    computeStandings(div, cur.clubs, cur.fixtures, cur.season, activeLeagueId).findIndex((r) => r.clubId === myClubId) + 1;
 
   const growers: AutoSimDigest['topGrowers'] = [];
   for (const p of Object.values(cur.players)) {
-    if (p.clubId !== myClubId) continue;
+    if (p.clubId !== myClubId && p.loanFromClubId !== myClubId) continue;
     const b = ovrBeforeMap.get(p.id);
     if (b && p.ovr - b.ovr >= 0.4) {
       growers.push({ id: p.id, name: p.name, pos: p.mainPosition, ovrBefore: b.ovr, ovrAfter: p.ovr });
@@ -744,16 +948,7 @@ export function autoSimulateRounds(prevState: GameState, maxSteps: number): Game
   growers.sort((a, b) => (b.ovrAfter - b.ovrBefore) - (a.ovrAfter - a.ovrBefore));
 
   const newHighlights = cur.news
-    .filter(
-      (n) =>
-        !prevNewsIds.has(n.id) &&
-        (n.category === 'growth' ||
-          n.category === 'transfer' ||
-          n.category === 'academy' ||
-          n.category === 'injury' ||
-          n.category === 'match' ||
-          n.category === 'season')
-    )
+    .filter((n) => !prevNewsIds.has(n.id))
     .slice(0, 6)
     .map((n) => n.title);
 
@@ -779,25 +974,36 @@ export function autoSimulateRounds(prevState: GameState, maxSteps: number): Game
   };
 }
 
-/** シーズン終了処理（3部昇降格・入替戦実試合・賞金精算・レンタル履歴統合・カップ/国際新シーズン） */
+/** シーズン終了処理（多部昇降格・他5国軽量更新・レンタル帰還・夏ウィンドウ・監督移籍・国際大会16枠選出） */
 export function startNextSeason(
   prevState: GameState,
-  promotedYouthIds: string[]
+  promotedYouthIds: string[],
+  targetManagerClubId?: string
 ): GameState {
   if (prevState.round <= 22 || prevState.pendingEvent !== null) return prevState;
   const clubs: Record<string, Club> = structuredClone(prevState.clubs);
   const players: Record<string, Player> = structuredClone(prevState.players);
+  let pendingTransfers: PendingTransfer[] = structuredClone(prevState.pendingTransfers ?? []);
+  const transferLog: TransferRecord[] = structuredClone(prevState.transferLog ?? []);
   const newsOut: NewsItem[] = [];
   const season = prevState.season;
+  const oldLeagueId: LeagueId = prevState.activeLeagueId ?? clubs[prevState.playerClubId]?.leagueId ?? 'ENG';
+  const oldLeagueCfg = LEAGUE_CONFIGS[oldLeagueId];
+  const nextSeason = season + 1;
 
-  const d1Table = computeStandings('D1', clubs, prevState.fixtures, season);
-  const d2Table = computeStandings('D2', clubs, prevState.fixtures, season);
-  const d3Table = computeStandings('D3', clubs, prevState.fixtures, season);
+  // 1. 選択国の最終順位表
+  const d1Table = computeStandings('D1', clubs, prevState.fixtures, season, oldLeagueId);
+  const d2Table = oldLeagueCfg.divisions.includes('D2')
+    ? computeStandings('D2', clubs, prevState.fixtures, season, oldLeagueId)
+    : [];
+  const d3Table = oldLeagueCfg.divisions.includes('D3')
+    ? computeStandings('D3', clubs, prevState.fixtures, season, oldLeagueId)
+    : [];
 
   const myClubBefore = clubs[prevState.playerClubId];
   const myDomDivBefore: DomesticDivision = myClubBefore.division === 'INTL' ? 'D1' : myClubBefore.division;
   const myTable = myDomDivBefore === 'D1' ? d1Table : myDomDivBefore === 'D2' ? d2Table : d3Table;
-  const myRank = myTable.findIndex((r) => r.clubId === prevState.playerClubId) + 1;
+  const myRank = Math.max(1, myTable.findIndex((r) => r.clubId === prevState.playerClubId) + 1);
 
   const d1ClubIdSet = new Set(d1Table.map((r) => r.clubId));
   const d1Scorers = Object.values(players).filter((p) => d1ClubIdSet.has(p.clubId));
@@ -805,27 +1011,39 @@ export function startNextSeason(
     (a, b) => b.seasonGoals - a.seasonGoals || b.seasonAssists - a.seasonAssists
   )[0];
 
-  const archive = {
-    season,
-    d1ChampionId: d1Table[0].clubId,
-    d1ChampionName: d1Table[0].clubName,
-    d2ChampionId: d2Table[0].clubId,
-    d2ChampionName: d2Table[0].clubName,
-    d3ChampionId: d3Table[0]?.clubId,
-    d3ChampionName: d3Table[0]?.clubName,
-    cupChampionId: prevState.cupState?.championId,
-    cupChampionName: prevState.cupState?.championName,
-    intlChampionId: prevState.intlState?.championId,
-    intlChampionName: prevState.intlState?.championName,
-    playerDivision: myDomDivBefore,
-    playerRank: myRank,
-    playerCupResult: getClubCupStatusLabel(prevState, prevState.playerClubId),
-    playerIntlResult: getClubIntlStatusLabel(prevState, prevState.playerClubId),
-    topScorerName: topScorer ? topScorer.name : '-',
-    topScorerGoals: topScorer ? topScorer.seasonGoals : 0,
-  };
+  // 2. 国際大会の翌季出場16クラブを「昇降格・軽量更新前の最終順位」から選出！
+  const nextIntlQualifiers = selectIntlQualifiersFromWorld({
+    clubs,
+    activeLeagueId: oldLeagueId,
+    activeD1Standings: d1Table,
+    lightLeagues: prevState.lightLeagues,
+  });
 
-  // 順位賞金＆放映権料精算（自クラブ）
+  // 3. 監督名声・経歴更新
+  const titlesWon: string[] = [];
+  if (myRank === 1) titlesWon.push(`${oldLeagueCfg.divisionLabels[myDomDivBefore] ?? myDomDivBefore}優勝`);
+  if (prevState.cupState?.championId === prevState.playerClubId) titlesWon.push(`${prevState.cupState.name}優勝`);
+  if (prevState.intlState?.championId === prevState.playerClubId) titlesWon.push('チャンピオンズカップ優勝');
+
+  const repDelta =
+    titlesWon.length * 4 +
+    (myRank === 1 ? 3 : myRank <= 3 ? 2 : myRank <= 6 ? 1 : myRank >= 11 ? -2 : 0) -
+    (myDomDivBefore === 'D1' ? 0 : 0);
+  const nextManagerRep = clamp((prevState.managerReputation ?? 50) + repDelta, 30, 99);
+  const managerHistory: ManagerHistoryEntry[] = [
+    {
+      season,
+      clubId: prevState.playerClubId,
+      clubName: myClubBefore.name,
+      leagueId: oldLeagueId,
+      division: myDomDivBefore,
+      rank: myRank,
+      titles: titlesWon,
+    },
+    ...(prevState.managerHistory ?? []),
+  ].slice(0, 40);
+
+  // 4. 年次決算（自クラブ：レンタル放出中は免除、レンタル加入中は負担）
   const myClub = clubs[prevState.playerClubId];
   const tvAndPrize =
     myClub.division === 'D1'
@@ -840,195 +1058,208 @@ export function startNextSeason(
     (myClub.facilities.trainingLv + myClub.facilities.youthLv + myClub.facilities.scoutLv + myClub.facilities.stadiumLv) * 1.2;
   const netProfit = Math.round((tvAndPrize - totalWages * 0.55 - facUpkeep) * 10) / 10;
   myClub.budgetEurM = Math.max(6, Math.round((myClub.budgetEurM + netProfit) * 10) / 10);
+  if (titlesWon.length > 0) myClub.reputation = clamp((myClub.reputation ?? 60) + titlesWon.length * 2, 30, 99);
 
-  // ===== 3部昇降格＆実力ベース入替戦 =====
-  // 1) D1 <-> D2
-  const po12Defender = clubs[d1Table[9].clubId];
-  const po12Challenger = clubs[d2Table[2].clubId];
-  const po12Match = simulateFixtureFast(
-    {
-      id: `s${season}_po12`,
-      season,
-      competition: 'league',
-      round: 23,
-      homeClubId: po12Defender.id,
-      awayClubId: po12Challenger.id,
-      played: false,
-      isKnockout: true,
-      neutralVenue: true,
-    },
-    clubs,
-    players
-  );
-  const po12ChallengerWon = po12Match.winnerClubId === po12Challenger.id;
-  const po12ScoreTxt = `${po12Match.hGoals}-${po12Match.aGoals}${
-    po12Match.penalties
-      ? `（PK ${po12Match.penalties.homeScore}-${po12Match.penalties.awayScore}）`
-      : po12Match.extraTime
-      ? '（延長）'
-      : ''
-  }`;
+  // 5. 選択国の昇降格＆プレーオフ実試合
+  const d1ToD2: string[] = [];
+  const d2ToD1: string[] = [];
+  const d2ToD3: string[] = [];
+  const d3ToD2: string[] = [];
 
-  const d1ToD2 = [d1Table[10].clubId, d1Table[11].clubId];
-  const d2ToD1 = [d2Table[0].clubId, d2Table[1].clubId];
-  if (po12ChallengerWon) {
-    d1ToD2.push(po12Defender.id);
-    d2ToD1.push(po12Challenger.id);
+  if (d1Table.length >= 12 && d2Table.length >= 12) {
+    const po12Defender = clubs[d1Table[9].clubId];
+    const po12Challenger = clubs[d2Table[2].clubId];
+    const po12Match = simulateFixtureFast(
+      {
+        id: `s${season}_po12`,
+        season,
+        competition: 'league',
+        round: 23,
+        homeClubId: po12Defender.id,
+        awayClubId: po12Challenger.id,
+        played: false,
+        isKnockout: true,
+        neutralVenue: true,
+      },
+      clubs,
+      players
+    );
+    const po12ChallengerWon = po12Match.winnerClubId === po12Challenger.id;
+    const po12ScoreTxt = `${po12Match.hGoals}-${po12Match.aGoals}${
+      po12Match.penalties
+        ? `（PK ${po12Match.penalties.homeScore}-${po12Match.penalties.awayScore}）`
+        : po12Match.extraTime
+        ? '（延長）'
+        : ''
+    }`;
+    d1ToD2.push(d1Table[10].clubId, d1Table[11].clubId);
+    d2ToD1.push(d2Table[0].clubId, d2Table[1].clubId);
+    if (po12ChallengerWon) {
+      d1ToD2.push(po12Defender.id);
+      d2ToD1.push(po12Challenger.id);
+    }
+    if (prevState.playerClubId === po12Challenger.id || prevState.playerClubId === po12Defender.id) {
+      const isCh = prevState.playerClubId === po12Challenger.id;
+      const won = isCh ? po12ChallengerWon : !po12ChallengerWon;
+      newsOut.push({
+        id: nextId('news'),
+        season: nextSeason,
+        round: 1,
+        category: 'season',
+        title: won
+          ? isCh
+            ? `D1昇格プレーオフ制覇！${po12Defender.name}に ${po12ScoreTxt} で勝利`
+            : `D1入替戦勝利！${po12Challenger.name}を ${po12ScoreTxt} で退け残留`
+          : isCh
+          ? `D1昇格プレーオフ惜敗…${po12Defender.name}に ${po12ScoreTxt} で敗退`
+          : `D1入替戦敗退…${po12Challenger.name}に ${po12ScoreTxt} で降格`,
+        detail: `D1 10位 ${po12Defender.name} vs D2 3位 ${po12Challenger.name} の中立地一発勝負。`,
+      });
+    }
   }
 
-  // 2) D2 <-> D3
-  const po23Defender = clubs[d2Table[9].clubId];
-  const po23Challenger = clubs[d3Table[2].clubId];
-  const po23Match = simulateFixtureFast(
-    {
-      id: `s${season}_po23`,
-      season,
-      competition: 'league',
-      round: 23,
-      homeClubId: po23Defender.id,
-      awayClubId: po23Challenger.id,
-      played: false,
-      isKnockout: true,
-      neutralVenue: true,
-    },
-    clubs,
-    players
-  );
-  const po23ChallengerWon = po23Match.winnerClubId === po23Challenger.id;
-  const po23ScoreTxt = `${po23Match.hGoals}-${po23Match.aGoals}${
-    po23Match.penalties
-      ? `（PK ${po23Match.penalties.homeScore}-${po23Match.penalties.awayScore}）`
-      : po23Match.extraTime
-      ? '（延長）'
-      : ''
-  }`;
-
-  const d2ToD3 = [d2Table[10].clubId, d2Table[11].clubId];
-  const d3ToD2 = [d3Table[0].clubId, d3Table[1].clubId];
-  if (po23ChallengerWon) {
-    d2ToD3.push(po23Defender.id);
-    d3ToD2.push(po23Challenger.id);
+  if (d2Table.length >= 12 && d3Table.length >= 12) {
+    const po23Defender = clubs[d2Table[9].clubId];
+    const po23Challenger = clubs[d3Table[2].clubId];
+    const po23Match = simulateFixtureFast(
+      {
+        id: `s${season}_po23`,
+        season,
+        competition: 'league',
+        round: 23,
+        homeClubId: po23Defender.id,
+        awayClubId: po23Challenger.id,
+        played: false,
+        isKnockout: true,
+        neutralVenue: true,
+      },
+      clubs,
+      players
+    );
+    const po23ChallengerWon = po23Match.winnerClubId === po23Challenger.id;
+    const po23ScoreTxt = `${po23Match.hGoals}-${po23Match.aGoals}${
+      po23Match.penalties
+        ? `（PK ${po23Match.penalties.homeScore}-${po23Match.penalties.awayScore}）`
+        : po23Match.extraTime
+        ? '（延長）'
+        : ''
+    }`;
+    d2ToD3.push(d2Table[10].clubId, d2Table[11].clubId);
+    d3ToD2.push(d3Table[0].clubId, d3Table[1].clubId);
+    if (po23ChallengerWon) {
+      d2ToD3.push(po23Defender.id);
+      d3ToD2.push(po23Challenger.id);
+    }
+    if (prevState.playerClubId === po23Challenger.id || prevState.playerClubId === po23Defender.id) {
+      const isCh = prevState.playerClubId === po23Challenger.id;
+      const won = isCh ? po23ChallengerWon : !po23ChallengerWon;
+      newsOut.push({
+        id: nextId('news'),
+        season: nextSeason,
+        round: 1,
+        category: 'season',
+        title: won
+          ? isCh
+            ? `D2昇格プレーオフ制覇！${po23Defender.name}に ${po23ScoreTxt} で勝利`
+            : `D2入替戦勝利！${po23Challenger.name}を ${po23ScoreTxt} で退け残留`
+          : isCh
+          ? `D2昇格プレーオフ惜敗…${po23Defender.name}に ${po23ScoreTxt} で敗退`
+          : `D2入替戦敗退…${po23Challenger.name}に ${po23ScoreTxt} で降格`,
+        detail: `D2 10位 ${po23Defender.name} vs D3 3位 ${po23Challenger.name} の中立地一発勝負。`,
+      });
+    }
   }
 
   for (const id of d1ToD2) {
     clubs[id].division = 'D2';
-    const curB = clubs[id].budgetEurM;
-    clubs[id].budgetEurM = Math.max(8, Math.round(Math.min(curB, curB * 0.55) * 10) / 10);
+    clubs[id].budgetEurM = Math.max(8, Math.round(clubs[id].budgetEurM * 0.55 * 10) / 10);
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.8) * 10) / 10, 58, 86);
+    clubs[id].reputation = clamp((clubs[id].reputation ?? 70) - 2, 30, 99);
   }
   for (const id of d2ToD1) {
     clubs[id].division = 'D1';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 65) * 10) / 10;
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.8) * 10) / 10, 58, 86);
+    clubs[id].reputation = clamp((clubs[id].reputation ?? 62) + 3, 30, 99);
   }
   for (const id of d2ToD3) {
     clubs[id].division = 'D3';
-    const curB = clubs[id].budgetEurM;
-    clubs[id].budgetEurM = Math.max(6, Math.round(Math.min(curB, curB * 0.65) * 10) / 10);
+    clubs[id].budgetEurM = Math.max(6, Math.round(clubs[id].budgetEurM * 0.65 * 10) / 10);
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr - 0.8) * 10) / 10, 58, 86);
+    clubs[id].reputation = clamp((clubs[id].reputation ?? 55) - 2, 30, 99);
   }
   for (const id of d3ToD2) {
     clubs[id].division = 'D2';
     clubs[id].budgetEurM = Math.round((clubs[id].budgetEurM + 14) * 10) / 10;
     clubs[id].baseOvr = clamp(Math.round((clubs[id].baseOvr + 0.8) * 10) / 10, 58, 86);
+    clubs[id].reputation = clamp((clubs[id].reputation ?? 48) + 2, 30, 99);
   }
 
-  // CPUクラブの予算安定化（極端な枯渇・肥大化防止）
   for (const c of Object.values(clubs)) {
-    if (c.id === prevState.playerClubId) continue;
-    if (c.division === 'INTL') c.budgetEurM = clamp(c.budgetEurM, 140, 480);
-    else if (c.division === 'D1') c.budgetEurM = clamp(c.budgetEurM, 80, 400);
+    if (c.id === prevState.playerClubId || c.leagueId !== oldLeagueId) continue;
+    if (c.division === 'D1') c.budgetEurM = clamp(c.budgetEurM, 75, 420);
     else if (c.division === 'D2') c.budgetEurM = clamp(c.budgetEurM, 16, 120);
     else c.budgetEurM = clamp(c.budgetEurM, 8, 50);
   }
 
+  // 6. 非選択5カ国の年次成長・昇降格・王者集計・次季軽量日程
+  const lightEnd = processLightLeaguesSeasonEnd({
+    lightLeagues: prevState.lightLeagues ?? {},
+    activeLeagueId: oldLeagueId,
+    clubs,
+    players,
+    playerClubId: prevState.playerClubId,
+    nextSeason,
+  });
+  const leagueChampions = {
+    [oldLeagueId]: { clubId: d1Table[0].clubId, clubName: d1Table[0].clubName },
+    ...lightEnd.leagueChampions,
+  };
+
+  const archive = {
+    season,
+    leagueId: oldLeagueId,
+    d1ChampionId: d1Table[0].clubId,
+    d1ChampionName: d1Table[0].clubName,
+    d2ChampionId: d2Table[0]?.clubId ?? d1Table[0].clubId,
+    d2ChampionName: d2Table[0]?.clubName ?? '-',
+    d3ChampionId: d3Table[0]?.clubId,
+    d3ChampionName: d3Table[0]?.clubName,
+    cupChampionId: prevState.cupState?.championId,
+    cupChampionName: prevState.cupState?.championName,
+    intlChampionId: prevState.intlState?.championId,
+    intlChampionName: prevState.intlState?.championName,
+    leagueChampions,
+    playerDivision: myDomDivBefore,
+    playerRank: myRank,
+    playerCupResult: getClubCupStatusLabel(prevState, prevState.playerClubId),
+    playerIntlResult: getClubIntlStatusLabel(prevState, prevState.playerClubId),
+    topScorerName: topScorer ? topScorer.name : '-',
+    topScorerGoals: topScorer ? topScorer.seasonGoals : 0,
+  };
+
   newsOut.push({
     id: nextId('news'),
-    season: season + 1,
+    season: nextSeason,
     round: 1,
     category: 'season',
     title: `年次決算：放映権・賞金 ${formatMoney(tvAndPrize)}（純増減 ${formatMoney(netProfit, true)}）`,
-    detail: `昇降格精算後の次シーズン強化予算は ${formatMoney(myClub.budgetEurM)} です。`,
+    detail: `昇降格精算後の強化予算は ${formatMoney(myClub.budgetEurM)} です。`,
   });
 
-  if (prevState.playerClubId === po12Challenger.id || prevState.playerClubId === po12Defender.id) {
-    const isCh = prevState.playerClubId === po12Challenger.id;
-    const won = isCh ? po12ChallengerWon : !po12ChallengerWon;
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: won
-        ? isCh
-          ? `D1昇格プレーオフ制覇！${po12Defender.name}に ${po12ScoreTxt} で勝利`
-          : `D1入替戦勝利！${po12Challenger.name}を ${po12ScoreTxt} で退け残留`
-        : isCh
-        ? `D1昇格プレーオフ惜敗…${po12Defender.name}に ${po12ScoreTxt} で敗退`
-        : `D1入替戦敗退…${po12Challenger.name}に ${po12ScoreTxt} で降格`,
-      detail: `D1 10位 ${po12Defender.name} vs D2 3位 ${po12Challenger.name} の中立地一発勝負。`,
-    });
-  }
-  if (prevState.playerClubId === po23Challenger.id || prevState.playerClubId === po23Defender.id) {
-    const isCh = prevState.playerClubId === po23Challenger.id;
-    const won = isCh ? po23ChallengerWon : !po23ChallengerWon;
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: won
-        ? isCh
-          ? `D2昇格プレーオフ制覇！${po23Defender.name}に ${po23ScoreTxt} で勝利`
-          : `D2入替戦勝利！${po23Challenger.name}を ${po23ScoreTxt} で退け残留`
-        : isCh
-        ? `D2昇格プレーオフ惜敗…${po23Defender.name}に ${po23ScoreTxt} で敗退`
-        : `D2入替戦敗退…${po23Challenger.name}に ${po23ScoreTxt} で降格`,
-      detail: `D2 10位 ${po23Defender.name} vs D3 3位 ${po23Challenger.name} の中立地一発勝負。`,
-    });
-  }
-
   if (d2ToD1.includes(prevState.playerClubId)) {
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: `D1（プレミア）昇格＆放映権ボーナス ${formatMoney(65, true)}！`,
-      detail: `予算が ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ大幅増額されました。`,
-    });
+    newsOut.push({ id: nextId('news'), season: nextSeason, round: 1, category: 'season', title: `D1昇格＆放映権ボーナス ${formatMoney(65, true)}！`, detail: `予算が ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ増額されました。` });
   } else if (d3ToD2.includes(prevState.playerClubId)) {
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: `D2（チャンピオンシップ）昇格＆昇格ボーナス ${formatMoney(14, true)}！`,
-      detail: `予算が ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ増額されました。次はD1昇格を目指しましょう。`,
-    });
+    newsOut.push({ id: nextId('news'), season: nextSeason, round: 1, category: 'season', title: `D2昇格＆昇格ボーナス ${formatMoney(14, true)}！`, detail: `予算が ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ増額されました。` });
   } else if (d1ToD2.includes(prevState.playerClubId)) {
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: `D2降格…再建して1年での復帰を目指そう`,
-      detail: `強化予算は ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ調整されました。`,
-    });
+    newsOut.push({ id: nextId('news'), season: nextSeason, round: 1, category: 'season', title: `D2降格…1年での復帰を目指しましょう`, detail: `強化予算は ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ調整されました。` });
   } else if (d2ToD3.includes(prevState.playerClubId)) {
-    newsOut.push({
-      id: nextId('news'),
-      season: season + 1,
-      round: 1,
-      category: 'season',
-      title: `D3降格…チームを立て直して巻き返そう`,
-      detail: `強化予算は ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ調整されました。`,
-    });
+    newsOut.push({ id: nextId('news'), season: nextSeason, round: 1, category: 'season', title: `D3降格…チームを立て直して巻き返しましょう`, detail: `強化予算は ${formatMoney(clubs[prevState.playerClubId].budgetEurM)} へ調整されました。` });
   }
 
-  // レンタル武者修行の選手を帰還させる（成績をseason側へ統合してから履歴保存へ回す）
+  // 7. 旧互換レンタル武者修行の成績統合（履歴保存前）
   for (const p of Object.values(players)) {
-    if (p.clubId === prevState.playerClubId && p.isLoanedOut) {
+    if (p.clubId === prevState.playerClubId && p.isLoanedOut && !p.loanFromClubId) {
       const lApps = p.loanApps || 0;
       const lGoals = p.loanGoals || 0;
       const lRatingSum = p.loanRatingSum || 0;
@@ -1038,11 +1269,11 @@ export function startNextSeason(
       p.seasonRatingSum += lRatingSum;
       newsOut.push({
         id: nextId('news'),
-        season: season + 1,
+        season: nextSeason,
         round: 1,
         category: 'growth',
         title: `レンタル帰還：${p.name}（OVR ${Math.round(p.ovr)}）`,
-        detail: `武者修行先で ${lApps}試合 ${lGoals}G（平均評価 ${avg}）の経験を積んで戻りました！`,
+        detail: `武者修行先で ${lApps}試合 ${lGoals}G（平均評価 ${avg}）を積んで戻りました！`,
       });
       p.isLoanedOut = false;
       p.loanClubName = undefined;
@@ -1052,36 +1283,61 @@ export function startNextSeason(
     }
   }
 
-  // 選手加齢・引退・履歴保存
+  // 8. 全選手の履歴記録・加齢・引退・補充（選択国フル履歴6件、軽量国4件へ圧縮）
   processSeasonEndDevelopment({
     clubs,
     players,
     season,
     playerClubId: prevState.playerClubId,
+    activeLeagueId: oldLeagueId,
     newsOut,
   });
 
-  // アカデミーU-18の加齢＆19歳自動卒業
-  const nextAcademyPlayers = processSeasonEndAcademy({
+  // 9. 実在クラブ間レンタル（loanFromClubId）の帰還処理（履歴保存後！）
+  for (const p of Object.values(players)) {
+    if (!p.loanFromClubId) continue;
+    const owner = clubs[p.loanFromClubId];
+    const lender = clubs[p.clubId];
+    if (!owner) {
+      p.loanFromClubId = undefined;
+      p.loanBuyOptionEurM = undefined;
+      continue;
+    }
+    const wasMine = p.loanFromClubId === prevState.playerClubId || p.clubId === prevState.playerClubId;
+    const ownerSq = Object.values(players).filter((x) => x.clubId === owner.id && !x.isAcademy);
+    p.clubId = owner.id;
+    p.number = assignUniqueSquadNumber(ownerSq, p.number);
+    if (wasMine) {
+      newsOut.push({
+        id: nextId('news'),
+        season: nextSeason,
+        round: 1,
+        category: 'transfer',
+        title:
+          owner.id === prevState.playerClubId
+            ? `レンタル帰還：${p.name}（OVR ${Math.round(p.ovr)}）`
+            : `レンタル期間満了：${p.name} が ${owner.name} へ帰還`,
+        detail: `${lender?.name ?? '貸出先'} でのレンタル期間を終えて保有元へ復帰しました。`,
+      });
+    }
+    p.loanFromClubId = undefined;
+    p.loanBuyOptionEurM = undefined;
+    p.isLoanedOut = false;
+    p.loanClubName = undefined;
+    p.loanApps = 0;
+    p.loanGoals = 0;
+    p.loanRatingSum = 0;
+  }
+
+  // 10. アカデミー加齢＆特別昇格候補
+  let nextAcademyPlayers = processSeasonEndAcademy({
     academyPlayers: prevState.academyPlayers,
     season,
     newsOut,
   });
-
-  // オフシーズン特別昇格候補の選択昇格（トップ上限40名ガード付き）
   let myCountNow = Object.values(players).filter((p) => p.clubId === prevState.playerClubId).length;
   for (const yId of promotedYouthIds) {
-    if (myCountNow >= 40) {
-      newsOut.push({
-        id: nextId('news'),
-        season: season + 1,
-        round: 1,
-        category: 'youth',
-        title: `特別昇格上限：登録人数40名のため一部候補の昇格を見送りました`,
-        detail: `不要選手の整理後に改めて補強・昇格をご検討ください。`,
-      });
-      break;
-    }
+    if (myCountNow >= 40) break;
     const yp = prevState.youthCandidates.find((y) => y.id === yId);
     if (yp) {
       const existing = Object.values(players).filter((p) => p.clubId === prevState.playerClubId);
@@ -1098,93 +1354,106 @@ export function startNextSeason(
       cloned.contractYearsLeft = 3;
       players[cloned.id] = cloned;
       myCountNow++;
-      newsOut.push({
-        id: nextId('news'),
-        season: season + 1,
-        round: 1,
-        category: 'youth',
-        title: `ユース昇格：${cloned.name}（#${cloned.number} ${cloned.mainPosition}・${cloned.age}歳）`,
-        detail: `トップチームとプロ契約を締結しました（HG枠対象）。`,
-      });
     }
   }
 
-  // 全クラブの最低人数・GK安全網＆上限トリミング（INTLは20〜24名・国内CPUは24〜27名）
+  // 11. 夏移籍ウィンドウの事前合意執行＆CPU間移籍（国内・リーグ間）
+  pendingTransfers = executePendingTransfers({
+    pendingTransfers,
+    targetWindow: 'summer',
+    clubs,
+    players,
+    transferLog,
+    season: nextSeason,
+    round: 1,
+    playerClubId: prevState.playerClubId,
+    newsOut,
+  });
+
+  // 12. 監督移籍の判定（対象クラブが他クラブであれば就任切替）
+  let nextPlayerClubId = prevState.playerClubId;
+  let nextActiveLeagueId: LeagueId = oldLeagueId;
+  let nextLightLeagues = lightEnd.nextLightLeagues;
+  let nextAcademyMissions = prevState.academyMissions;
+  let nextAcademyProspects = prevState.academyProspects;
+
+  if (targetManagerClubId && targetManagerClubId !== prevState.playerClubId && clubs[targetManagerClubId]) {
+    const newClub = clubs[targetManagerClubId];
+    const newLeagueId = newClub.leagueId;
+    // 旧クラブ宛の未執行事前合意があれば返金クリア
+    pendingTransfers = pendingTransfers.filter((pt) => {
+      if (pt.toClubId === prevState.playerClubId && clubs[pt.toClubId]) {
+        clubs[pt.toClubId].budgetEurM = Math.round((clubs[pt.toClubId].budgetEurM + pt.feeEurM) * 10) / 10;
+        return false;
+      }
+      return true;
+    });
+    nextPlayerClubId = newClub.id;
+    nextActiveLeagueId = newLeagueId;
+    if (newLeagueId !== oldLeagueId) {
+      nextLightLeagues[oldLeagueId] = initLightLeague(oldLeagueId, nextSeason, clubs);
+      delete nextLightLeagues[newLeagueId];
+    }
+    nextAcademyPlayers = createInitialAcademySquad(newClub);
+    nextAcademyMissions = [];
+    nextAcademyProspects = [];
+    newsOut.unshift({
+      id: nextId('news'),
+      season: nextSeason,
+      round: 1,
+      category: 'season',
+      title: `電撃移籍！${newClub.name}（${LEAGUE_CONFIGS[newLeagueId].name}）の監督に就任`,
+      detail: `新天地 ${newClub.name} で新たな挑戦が始まります。`,
+    });
+  }
+
+  // CPU間・夏移籍ウィンドウ（新プレイヤー関与クラブ除外）
+  processCpuTransferWindow({
+    window: 'summer',
+    clubs,
+    players,
+    playerClubId: nextPlayerClubId,
+    pendingTransfers,
+    transferLog,
+    season: nextSeason,
+    round: 1,
+    newsOut,
+  });
+
+  // 13. 全144クラブの最低人数・GK安全網＆上限トリミング（O(N)）
   const fillPositions: Position[] = ['CB', 'SB', 'CMF', 'DMF', 'WG', 'CF'];
+  const byClubFinal = groupPlayersByClub(players);
   for (const c of Object.values(clubs)) {
     const tierOvr =
-      c.division === 'INTL'
-        ? clamp(c.baseOvr, 79, 86)
-        : c.division === 'D1'
-        ? clamp(c.baseOvr, 74, 85)
-        : c.division === 'D2'
-        ? clamp(c.baseOvr, 65, 73)
-        : clamp(c.baseOvr, 58, 65);
-    let clubPs = Object.values(players).filter((p) => p.clubId === c.id && !p.isLoanedOut);
+      c.division === 'D1' ? clamp(c.baseOvr, 73, 85) : c.division === 'D2' ? clamp(c.baseOvr, 65, 73) : clamp(c.baseOvr, 58, 65);
+    const clubPs = byClubFinal.get(c.id) ?? [];
 
     if (clubPs.filter((p) => p.mainPosition === 'GK').length === 0) {
-      if (c.id === prevState.playerClubId) {
-        const acGkIdx = nextAcademyPlayers
-          .map((ap, i) => ({ ap, i }))
-          .filter((x) => x.ap.mainPosition === 'GK')
-          .sort((a, b) => b.ap.potentialAbility - a.ap.potentialAbility)[0];
-        if (acGkIdx) {
-          const promoted = structuredClone(acGkIdx.ap);
-          promoted.isAcademy = false;
-          promoted.scoutReveal = 3;
-          promoted.clubId = c.id;
-          promoted.isHomegrown = true;
-          promoted.isLoanedOut = false;
-          promoted.number = assignUniqueSquadNumber(clubPs, promoted.number);
-          promoted.seasonStartAttributes = { ...promoted.attributes };
-          promoted.seasonStartPa = promoted.potentialAbility;
-          promoted.wageAnnualEurM = estimateWageEurM(promoted);
-          promoted.contractYearsLeft = 3;
-          players[promoted.id] = promoted;
-          nextAcademyPlayers.splice(acGkIdx.i, 1);
-          newsOut.push({
-            id: nextId('news'),
-            season: season + 1,
-            round: 1,
-            category: 'youth',
-            title: `緊急GK昇格：${promoted.name} をトップ登録`,
-            detail: `トップチームにGKが不在のためU-18アカデミーから自動昇格しました。`,
-          });
-        } else {
-          const emGk = generatePlayer({
-            clubId: c.id,
-            number: assignUniqueSquadNumber(clubPs, 1),
-            mainPosition: 'GK',
-            targetOVR: clamp(Math.round(tierOvr - 8), 48, 68),
-            age: 18,
-            region: 'ENG',
-            forcePA: clamp(Math.round(tierOvr), 60, 82),
-            forceHomegrown: true,
-          });
-          players[emGk.id] = emGk;
-          newsOut.push({
-            id: nextId('news'),
-            season: season + 1,
-            round: 1,
-            category: 'youth',
-            title: `緊急GK招集：${emGk.name} をリザーブから登録`,
-            detail: `トップチームにGKが不在のため下部組織から緊急招集しました。`,
-          });
-        }
+      if (c.id === nextPlayerClubId) {
+        const emGk = generatePlayer({
+          clubId: c.id,
+          number: assignUniqueSquadNumber(clubPs, 1),
+          mainPosition: 'GK',
+          targetOVR: clamp(Math.round(tierOvr - 8), 48, 68),
+          age: 18,
+          region: c.homeRegion ?? 'ENG',
+          forcePA: clamp(Math.round(tierOvr), 60, 82),
+          forceHomegrown: true,
+        });
+        players[emGk.id] = emGk;
+        clubPs.push(emGk);
       } else {
         const cpuGk = generateCpuReplacementPlayer(c, 'GK', clubPs);
         players[cpuGk.id] = cpuGk;
+        clubPs.push(cpuGk);
       }
-      clubPs = Object.values(players).filter((p) => p.clubId === c.id && !p.isLoanedOut);
     }
 
-    if (c.id === prevState.playerClubId && clubPs.length < 16) {
+    if (c.id === nextPlayerClubId && clubPs.length < 16) {
       const need = 16 - clubPs.length;
       for (let i = 0; i < need; i++) {
         const pos = [...fillPositions].sort(
-          (a, b) =>
-            clubPs.filter((p) => p.mainPosition === a).length -
-            clubPs.filter((p) => p.mainPosition === b).length
+          (a, b) => clubPs.filter((p) => p.mainPosition === a).length - clubPs.filter((p) => p.mainPosition === b).length
         )[0];
         const em = generatePlayer({
           clubId: c.id,
@@ -1192,30 +1461,21 @@ export function startNextSeason(
           mainPosition: pos,
           targetOVR: clamp(Math.round(tierOvr - 9), 48, 66),
           age: 17 + Math.floor(Math.random() * 2),
-          region: 'ENG',
-          forcePA: clamp(Math.round(tierOvr - 1 + Math.random() * 5), 58, 82),
+          region: c.homeRegion ?? 'ENG',
+          forcePA: clamp(Math.round(tierOvr + 2), 58, 82),
           forceHomegrown: true,
         });
         players[em.id] = em;
         clubPs.push(em);
       }
-      newsOut.push({
-        id: nextId('news'),
-        season: season + 1,
-        round: 1,
-        category: 'youth',
-        title: `緊急トップ招集：人数不足のためリザーブから${need}名を登録`,
-        detail: `登録最低人数（16名）を確保するため下部組織から補充しました。`,
-      });
-    } else if (c.id !== prevState.playerClubId) {
-      const minTarget = c.division === 'INTL' ? 21 : 24;
-      const maxCap = c.division === 'INTL' ? 24 : 27;
-      const trimTo = c.division === 'INTL' ? 22 : 26;
+    } else if (c.id !== nextPlayerClubId) {
+      const isFullLg = c.leagueId === nextActiveLeagueId;
+      const minTarget = isFullLg ? 23 : 19;
+      const maxCap = isFullLg ? 26 : 22;
+      const trimTo = isFullLg ? 25 : 20;
       while (clubPs.length < minTarget) {
         const pos = [...fillPositions].sort(
-          (a, b) =>
-            clubPs.filter((p) => p.mainPosition === a).length -
-            clubPs.filter((p) => p.mainPosition === b).length
+          (a, b) => clubPs.filter((p) => p.mainPosition === a).length - clubPs.filter((p) => p.mainPosition === b).length
         )[0];
         const cp = generateCpuReplacementPlayer(c, pos, clubPs);
         players[cp.id] = cp;
@@ -1227,6 +1487,7 @@ export function startNextSeason(
         let total = clubPs.length;
         for (const p of sorted) {
           if (total <= trimTo) break;
+          if (p.loanFromClubId) continue;
           if (p.mainPosition === 'GK' && gkCount <= 2) continue;
           delete players[p.id];
           if (p.mainPosition === 'GK') gkCount--;
@@ -1236,55 +1497,54 @@ export function startNextSeason(
     }
   }
 
-  const nextSeason = season + 1;
-  const d1Ids = Object.values(clubs).filter((c) => c.division === 'D1').map((c) => c.id);
-  const d2Ids = Object.values(clubs).filter((c) => c.division === 'D2').map((c) => c.id);
-  const d3Ids = Object.values(clubs).filter((c) => c.division === 'D3').map((c) => c.id);
-
-  // 昨季D1上位4クラブが次シーズンの国際大会（チャンピオンズカップ）へ出場
-  const nextIntlQualifiers = d1Table.slice(0, 4).map((r) => r.clubId);
-  const nextCup = initDomesticCup(nextSeason, clubs);
+  // 14. 次シーズンの選択国日程・カップ・国際大会16クラブ生成
+  const nextCup = initDomesticCup(nextSeason, clubs, nextActiveLeagueId);
   const nextIntl = initInternationalCup(nextSeason, nextIntlQualifiers, clubs);
 
-  if (nextIntlQualifiers.includes(prevState.playerClubId)) {
+  if (nextIntlQualifiers.includes(nextPlayerClubId)) {
     newsOut.push({
       id: nextId('news'),
       season: nextSeason,
       round: 1,
       category: 'season',
       title: `チャンピオンズカップ出場権獲得＆ボーナス ${formatMoney(15, true)}！`,
-      detail: `昨季D1トップ4入りを果たし、今季の欧州頂上決戦への参戦が決まりました。`,
+      detail: `欧州トップ16クラブの頂上決戦への参戦が決定しました。`,
     });
   }
 
   const nextFixtures: Fixture[] = [
-    ...generateDoubleRoundRobin(nextSeason, 'D1', d1Ids),
-    ...generateDoubleRoundRobin(nextSeason, 'D2', d2Ids),
-    ...generateDoubleRoundRobin(nextSeason, 'D3', d3Ids),
+    ...buildActiveLeagueFixtures(nextSeason, nextActiveLeagueId, clubs),
     ...nextCup.fixtures,
     ...nextIntl.fixtures,
   ];
 
-  const myDomDivNext: DomesticDivision = myClub.division === 'INTL' ? 'D1' : myClub.division;
-  const nextMarket = mergeMarketWithWatchlist(
-    prevState.transferMarket,
-    generateTransferMarket(myClub.facilities.scoutLv, myDomDivNext)
-  );
+  const activeClubNow = clubs[nextPlayerClubId];
+  const myDomDivNext: DomesticDivision = activeClubNow.division === 'INTL' ? 'D1' : activeClubNow.division;
+  const nextMarket =
+    nextPlayerClubId !== prevState.playerClubId
+      ? generateTransferMarket(activeClubNow.facilities.scoutLv, myDomDivNext)
+      : mergeMarketWithWatchlist(
+          prevState.transferMarket,
+          generateTransferMarket(activeClubNow.facilities.scoutLv, myDomDivNext)
+        );
   const nextClubScoutLevels: Record<string, 1 | 2 | 3> = {};
   for (const [pid, lv] of Object.entries(prevState.clubScoutLevels || {})) {
-    if (players[pid] && players[pid].clubId !== prevState.playerClubId) {
+    if (players[pid] && players[pid].clubId !== nextPlayerClubId) {
       nextClubScoutLevels[pid] = lv;
     }
   }
 
+  const byClubPick = groupPlayersByClub(players);
   for (const c of Object.values(clubs)) {
-    const squad = Object.values(players).filter((p) => p.clubId === c.id);
+    if (c.leagueId !== nextActiveLeagueId) continue;
+    const squad = byClubPick.get(c.id) ?? [];
     const { lineupIds, benchIds } = autoPickLineup(squad, c.tactics.formation);
     if (
-      c.id !== prevState.playerClubId ||
+      c.id !== nextPlayerClubId ||
+      nextPlayerClubId !== prevState.playerClubId ||
       c.tactics.lineupIds.length < 11 ||
-      c.tactics.lineupIds.some((id) => !players[id]) ||
-      c.tactics.benchIds.some((id) => !players[id])
+      c.tactics.lineupIds.some((id) => !players[id] || players[id].clubId !== c.id || players[id].isLoanedOut) ||
+      c.tactics.benchIds.some((id) => !players[id] || players[id].clubId !== c.id || players[id].isLoanedOut)
     ) {
       c.tactics.lineupIds = lineupIds;
       c.tactics.benchIds = benchIds;
@@ -1293,12 +1553,15 @@ export function startNextSeason(
 
   return {
     ...prevState,
-    version: 3,
+    version: 4,
     season: nextSeason,
     round: 1,
+    activeLeagueId: nextActiveLeagueId,
+    playerClubId: nextPlayerClubId,
     clubs,
     players,
     fixtures: nextFixtures,
+    lightLeagues: nextLightLeagues,
     cupState: nextCup.cupState,
     intlState: nextIntl.intlState,
     pendingEvent: null,
@@ -1308,20 +1571,27 @@ export function startNextSeason(
         season: nextSeason,
         round: 1,
         category: 'season' as const,
-        title: `シーズン${nextSeason} 開幕！（前回D1王者：${archive.d1ChampionName}）`,
-        detail: `新たな全22節のリーグ戦・国内カップ・国際大会が開幕します。`,
+        title: `シーズン${nextSeason} 開幕！（${LEAGUE_CONFIGS[nextActiveLeagueId].name}）`,
+        detail: `新たな全22節のリーグ戦・${nextCup.cupState.name}・チャンピオンズカップが開幕します。`,
       },
       ...newsOut,
       ...prevState.news,
-    ].slice(0, 80),
+    ].slice(0, 60),
     archives: [archive, ...prevState.archives],
     currentRoundPlayed: false,
     youthCandidates: [],
     academyPlayers: nextAcademyPlayers,
+    academyMissions: nextAcademyMissions,
+    academyProspects: nextAcademyProspects,
     transferMarket: nextMarket,
     incomingOffers: [],
-    freeScoutsLeft: myClub.facilities.scoutLv,
+    pendingTransfers,
+    transferLog: transferLog.slice(0, 120),
+    freeScoutsLeft: activeClubNow.facilities.scoutLv,
     clubScoutLevels: nextClubScoutLevels,
+    managerReputation: nextManagerRep,
+    managerOffers: [],
+    managerHistory,
     lastAutoDigest: null,
   };
 }

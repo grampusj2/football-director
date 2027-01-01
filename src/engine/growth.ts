@@ -381,17 +381,58 @@ export function applyMidweekMatchAftermath(opts: {
   }
 }
 
-/** CPUクラブ補充用の適正バランス選手を生成（ディビジョン格・固有背番号・明示的forcePA・国際比率） */
+/** 軽量リーグ選手向けの年次一括成長・衰退（22節相当・超高速） */
+export function applyAnnualLightDevelopment(p: Player, club: Club): void {
+  const decStart = getDeclineStartAge(p);
+  const apps = Math.max(0, p.seasonApps);
+  const playMul = apps >= 14 ? 1.0 : apps >= 6 ? 0.65 : 0.3;
+  const profMul = 0.8 + p.professionalism * 0.04;
+  const facMul = 0.85 + club.facilities.trainingLv * 0.08;
+  const weights = POSITION_OVR_WEIGHTS[p.mainPosition] || POSITION_OVR_WEIGHTS.CMF;
+
+  if (p.age < decStart) {
+    const gap = p.potentialAbility - p.ovr;
+    if (gap > 0.2) {
+      const gAge = getGrowthAgeFactor(p);
+      const gain = clamp(gAge * playMul * profMul * facMul * Math.min(gap, 8) * 0.22, 0.2, 4.2);
+      const wKeys = Object.keys(weights) as AttributeKey[];
+      for (const k of wKeys) {
+        const w = weights[k] || 0;
+        if (w <= 0) continue;
+        p.attributes[k] = clamp(Math.round(p.attributes[k] + gain * (0.75 + Math.random() * 0.5)), 35, 99);
+      }
+      if (Math.random() < 0.45) {
+        p.attributes.stamina = clamp(p.attributes.stamina + 1, 35, 99);
+      }
+    }
+  } else {
+    // 衰退期：フィジカル中心に低下、メンタルは維持
+    const over = p.age - decStart + 1;
+    const drop = Math.max(1, Math.round(over * (p.growthType === 'persistent' ? 0.65 : 0.95)));
+    for (const k of ['speed', 'agility', 'stamina', 'strength'] as AttributeKey[]) {
+      p.attributes[k] = clamp(p.attributes[k] - Math.max(0, Math.round(drop * (0.6 + Math.random() * 0.7))), 30, 99);
+    }
+    if (p.age >= decStart + 3) {
+      for (const k of ['finishing', 'dribbling', 'tackling'] as AttributeKey[]) {
+        if (Math.random() < 0.5) p.attributes[k] = clamp(p.attributes[k] - 1, 35, 99);
+      }
+    }
+  }
+  p.ovr = calcOVR(p.attributes, p.mainPosition);
+}
+
+/** CPUクラブ補充用の適正バランス選手を生成（所属国・部・固有背番号・明示的forcePA・国際比率） */
 export function generateCpuReplacementPlayer(
   club: Club,
   pos: Position,
   existingClubPlayers: Player[]
 ): Player {
+  const homeReg: Region = club.homeRegion ?? (club.leagueId === 'ENG' ? 'ENG' : 'WEU');
   const tierOvr =
     club.division === 'INTL'
       ? clamp(club.baseOvr, 79, 86)
       : club.division === 'D1'
-      ? clamp(club.baseOvr, 74, 85)
+      ? clamp(club.baseOvr, 73, 85)
       : club.division === 'D2'
       ? clamp(club.baseOvr, 65, 73)
       : clamp(club.baseOvr, 58, 65);
@@ -408,14 +449,9 @@ export function generateCpuReplacementPlayer(
     Math.max(targetOVR + 2, 56),
     Math.min(95, Math.round(tierOvr + 12))
   );
-  let region: Region;
-  if (club.division === 'INTL') {
-    const r = Math.random();
-    region = r < 0.55 ? 'WEU' : r < 0.75 ? 'SAM' : r < 0.85 ? 'EEU' : r < 0.95 ? 'AFR' : 'EAS';
-  } else {
-    const engProb = club.division === 'D1' ? 0.45 : club.division === 'D2' ? 0.65 : 0.82;
-    region = Math.random() < engProb ? 'ENG' : pick(['WEU', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']);
-  }
+  const homeProb = club.division === 'D1' ? 0.45 : club.division === 'D2' ? 0.65 : 0.82;
+  const isHome = Math.random() < homeProb;
+  const region: Region = isHome ? homeReg : pick(['WEU', 'SAM', 'EEU', 'AFR', 'EAS', 'NAM']);
   const number = assignUniqueSquadNumber(existingClubPlayers, 26);
   return generatePlayer({
     clubId: club.id,
@@ -425,7 +461,7 @@ export function generateCpuReplacementPlayer(
     age,
     region,
     forcePA,
-    forceHomegrown: club.division === 'INTL' ? false : undefined,
+    forceHomegrown: isHome,
   });
 }
 
@@ -499,12 +535,14 @@ export function processSeasonEndDevelopment(opts: {
   players: Record<string, Player>;
   season: number;
   playerClubId: string;
+  activeLeagueId?: Club['leagueId'];
   newsOut: NewsItem[];
 }): void {
-  const { clubs, players, season, playerClubId, newsOut } = opts;
+  const { clubs, players, season, playerClubId, activeLeagueId, newsOut } = opts;
 
-  // 1. メンタリング継承・進化判定（師弟で増える分は上限なし・継承率は現行の約半分に調整）
+  // 1. メンタリング継承・進化判定（師弟で増える分は上限なし）
   for (const club of Object.values(clubs)) {
+    if (activeLeagueId && club.leagueId !== activeLeagueId) continue;
     club.mentoringPairs = sanitizeMentoringPairs(club, players);
     for (const pair of club.mentoringPairs) {
       const mentor = players[pair.mentorId];
@@ -548,18 +586,24 @@ export function processSeasonEndDevelopment(opts: {
   const retiredIds: { id: string; clubId: string; pos: Position; name: string }[] = [];
   for (const p of Object.values(players)) {
     const club = clubs[p.clubId];
+    const isMyRelated = p.clubId === playerClubId || p.loanFromClubId === playerClubId;
+    const isActiveLeague = !activeLeagueId || !club || club.leagueId === activeLeagueId;
     const avgRating = p.seasonApps > 0 ? Math.round((p.seasonRatingSum / p.seasonApps) * 100) / 100 : 0;
     p.history.push({
       season,
       division: club ? club.division : 'D2',
+      leagueId: club?.leagueId,
+      clubName: club?.name,
       ovr: p.ovr,
       apps: p.seasonApps,
       goals: p.seasonGoals,
       assists: p.seasonAssists,
       avgRating,
     });
-    if (p.clubId !== playerClubId && p.history.length > 8) {
-      p.history = p.history.slice(-8);
+    if (!isMyRelated) {
+      const cap = isActiveLeague ? 6 : 4;
+      if (p.history.length > cap) p.history = p.history.slice(-cap);
+      p.recentRatings = [];
     }
 
     // 引退判定（34歳〜）

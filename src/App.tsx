@@ -12,6 +12,8 @@ import {
   Users,
 } from 'lucide-react';
 import { getPendingEventLabel } from './engine/competitions';
+import { LEAGUE_CONFIGS } from './engine/leagues';
+import { getTransferWindowStatus } from './engine/transfer';
 import { type NavTab, useGameStore } from './store/gameStore';
 import { saveActiveMatchStorage } from './store/saveStorage';
 import { AcademyView } from './ui/AcademyView';
@@ -27,7 +29,7 @@ import { TrainingView } from './ui/TrainingView';
 import { TransferView } from './ui/TransferView';
 
 export const App: React.FC = () => {
-  const { game, activeTab, setActiveTab, returnToTitle, hydrateFromBackup } = useGameStore();
+  const { game, hydrating, activeTab, setActiveTab, returnToTitle, hydrateFromBackup } = useGameStore();
 
   useEffect(() => {
     void hydrateFromBackup();
@@ -43,16 +45,29 @@ export const App: React.FC = () => {
     };
   }, [hydrateFromBackup]);
 
+  if (!game && hydrating) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl px-6 py-5 text-center space-y-2 shadow-xl">
+          <div className="text-sm font-black tracking-wide text-white">FOOTBALL DIRECTOR</div>
+          <div className="text-xs text-slate-400">データベースからセーブデータを読み込み中...</div>
+        </div>
+      </div>
+    );
+  }
+
   if (!game) {
     return <TitleScreen />;
   }
 
   const myClub = game.clubs[game.playerClubId];
+  const activeLg = LEAGUE_CONFIGS[game.activeLeagueId ?? myClub.leagueId ?? 'ENG'];
   const prospectCount = game.academyProspects.length;
   const offerCount = game.incomingOffers.length;
   const hasMidweek = Boolean(game.pendingEvent);
+  const transferWin = getTransferWindowStatus(game.round, game.pendingEvent);
   const progressText = game.pendingEvent
-    ? getPendingEventLabel(game.pendingEvent)
+    ? getPendingEventLabel(game.pendingEvent, activeLg.cupName)
     : game.round <= 22
     ? `第${game.round}節`
     : 'オフシーズン';
@@ -83,10 +98,23 @@ export const App: React.FC = () => {
               size={34}
             />
             <div className="min-w-0">
-              <div className="font-bold text-sm text-white truncate">{myClub.name}</div>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-bold text-sm text-white truncate">{myClub.name}</span>
+                {transferWin !== 'closed' && (
+                  <span
+                    className={`hidden sm:inline-flex shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                      transferWin === 'summer'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                    }`}
+                  >
+                    {transferWin === 'summer' ? '夏移籍期間' : '冬移籍期間'}
+                  </span>
+                )}
+              </div>
               <div className="text-xs font-mono text-slate-400 truncate">
                 Season {game.season} ／{' '}
-                <span className={hasMidweek ? 'text-amber-300 font-semibold' : ''}>{progressText}</span>（{myClub.division}）
+                <span className={hasMidweek ? 'text-amber-300 font-semibold' : ''}>{progressText}</span>（{activeLg.shortName}・{myClub.division}）
               </div>
             </div>
           </div>

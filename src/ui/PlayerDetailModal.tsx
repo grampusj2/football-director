@@ -10,7 +10,8 @@ import {
 } from '../engine/constants';
 import { estimateValueEurM, estimateWageEurM } from '../engine/generator';
 import { getSkillDef, getSkillDescription, isPlusSkill, normalizeSkills, SKILL_CATEGORY_LABELS } from '../engine/skills';
-import { evalTransferPrice, getScoutedOvrInfo, getScoutedPaInfo } from '../engine/transfer';
+import { SQUAD_ROLE_LABELS, evalTransferPrice, getScoutedOvrInfo, getScoutedPaInfo } from '../engine/transfer';
+import { LEAGUE_CONFIGS } from '../engine/leagues';
 import type { IndividualFocusId, Position } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 import { RadarChart } from './RadarChart';
@@ -43,18 +44,21 @@ export const PlayerDetailModal: React.FC = () => {
 
   const isAcademyPlayer = Boolean(academyPlayer);
   const isMarketPlayer = Boolean(marketItem && !game.players[selectedPlayerId] && !academyPlayer);
+  const isLoanedOutMine = Boolean(!isAcademyPlayer && !isMarketPlayer && p.loanFromClubId === game.playerClubId);
+  const isLoanedIn = Boolean(!isAcademyPlayer && !isMarketPlayer && p.clubId === game.playerClubId && p.loanFromClubId);
   const isOwnPlayer = isAcademyPlayer || p.clubId === game.playerClubId;
-  const isRivalPlayer = !isOwnPlayer && !isMarketPlayer;
+  const isRivalPlayer = !isOwnPlayer && !isMarketPlayer && !isLoanedOutMine;
   const myClub = game.clubs[game.playerClubId];
   const freeScoutsLeft = game.freeScoutsLeft ?? myClub.facilities.scoutLv;
-  const rivalClub = isRivalPlayer ? game.clubs[p.clubId] : undefined;
+  const rivalClub = isRivalPlayer || isLoanedOutMine ? game.clubs[p.clubId] : undefined;
+  const loanOwnerClub = isLoanedIn && p.loanFromClubId ? game.clubs[p.loanFromClubId] : undefined;
   const scoutLv = isMarketPlayer
     ? marketItem!.scoutLevel
     : isRivalPlayer
     ? game.clubScoutLevels?.[p.id] ?? (myClub.facilities.scoutLv >= 5 ? 2 : 1)
     : 3;
-  const showAttrs = isOwnPlayer || scoutLv >= 2;
-  const ovrInfo = isOwnPlayer ? { exact: true, ovr: Math.round(p.ovr), min: Math.round(p.ovr), max: Math.round(p.ovr), text: `総合 ${Math.round(p.ovr)}` } : getScoutedOvrInfo(p, scoutLv);
+  const showAttrs = isOwnPlayer || isLoanedOutMine || scoutLv >= 2;
+  const ovrInfo = isOwnPlayer || isLoanedOutMine ? { exact: true, ovr: Math.round(p.ovr), min: Math.round(p.ovr), max: Math.round(p.ovr), text: `総合 ${Math.round(p.ovr)}` } : getScoutedOvrInfo(p, scoutLv);
 
   const valM = estimateValueEurM(p);
   const avgRat = isAcademyPlayer
@@ -65,7 +69,7 @@ export const PlayerDetailModal: React.FC = () => {
       ? getScoutedPaInfo(p, scoutLv)
       : getScoutedPaInfo(p, !isAcademyPlayer || (p.scoutReveal || 0) >= 3 ? 3 : 2);
   const paRank = paInfo.rank;
-  const showExactPA = isOwnPlayer ? !isAcademyPlayer || (p.scoutReveal || 1) >= 3 : paInfo.exact;
+  const showExactPA = isOwnPlayer || isLoanedOutMine ? !isAcademyPlayer || (p.scoutReveal || 1) >= 3 : paInfo.exact;
   const priceEval = isMarketPlayer && scoutLv >= 2 ? evalTransferPrice(marketItem!.askingEurM, valM, 'buy') : null;
   const priceBadgeCls =
     priceEval?.tone === 'bargain'
@@ -100,14 +104,30 @@ export const PlayerDetailModal: React.FC = () => {
                   U-18アカデミー
                 </span>
               )}
+              {isLoanedOutMine && rivalClub && (
+                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">
+                  レンタル放出中（{rivalClub.name}・{rivalClub.leagueId}）
+                </span>
+              )}
+              {isLoanedIn && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                  レンタル加入（元:{loanOwnerClub?.name ?? '他クラブ'}
+                  {p.loanBuyOptionEurM ? ` / 買取OP ${formatMoney(p.loanBuyOptionEurM)}` : ''}）
+                </span>
+              )}
+              {isOwnPlayer && p.squadRole && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
+                  {SQUAD_ROLE_LABELS[p.squadRole]}
+                </span>
+              )}
               {isMarketPlayer && (
                 <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">
-                  移籍市場（調査Lv.{scoutLv}/3）
+                  {marketItem?.isFreeAgent ? 'フリー選手' : '移籍市場'}（調査Lv.{scoutLv}/3）
                 </span>
               )}
               {isRivalPlayer && rivalClub && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
-                  {rivalClub.name}（{rivalClub.division === 'INTL' ? rivalClub.country ?? '海外強豪' : rivalClub.division}・調査Lv.{scoutLv}/3）
+                  {rivalClub.name}（{LEAGUE_CONFIGS[rivalClub.leagueId]?.shortName ?? rivalClub.leagueId}・{rivalClub.division}・調査Lv.{scoutLv}/3）
                 </span>
               )}
               {p.isHomegrown && (
@@ -377,7 +397,7 @@ export const PlayerDetailModal: React.FC = () => {
                 <thead>
                   <tr className="text-slate-400 border-b border-slate-800">
                     <th className="py-1">Season</th>
-                    <th className="py-1">Div</th>
+                    <th className="py-1 font-sans">クラブ / リーグ</th>
                     <th className="py-1">OVR</th>
                     <th className="py-1">出場</th>
                     <th className="py-1">得点</th>
@@ -387,9 +407,14 @@ export const PlayerDetailModal: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {p.history.map((h) => (
-                    <tr key={h.season}>
+                    <tr key={`${h.season}_${h.clubName ?? ''}`}>
                       <td className="py-1">S{h.season}</td>
-                      <td className="py-1">{h.division}</td>
+                      <td className="py-1 font-sans text-slate-300">
+                        {h.clubName ? `${h.clubName} ` : ''}
+                        <span className="font-mono text-slate-400">
+                          ({h.leagueId ? `${h.leagueId}・` : ''}{h.division})
+                        </span>
+                      </td>
                       <td className="py-1 font-bold text-emerald-400">{Math.round(h.ovr)}</td>
                       <td className="py-1">{h.apps}</td>
                       <td className="py-1">{h.goals}</td>

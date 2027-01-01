@@ -2,6 +2,10 @@
 
 export type DomesticDivision = 'D1' | 'D2' | 'D3';
 export type Division = DomesticDivision | 'INTL';
+export type LeagueId = 'ENG' | 'ESP' | 'GER' | 'ITA' | 'FRA' | 'EUR';
+export type TransferWindowStatus = 'summer' | 'winter' | 'closed';
+export type SquadRole = 'key' | 'rotation' | 'prospect';
+export type WageTier = 'low' | 'standard' | 'high' | 'super';
 export type CompetitionType = 'league' | 'cup' | 'intl';
 export type CupStage = 'R1' | 'R32' | 'R16' | 'QF' | 'SF' | 'F';
 export type IntlStage = 'GS1' | 'GS2' | 'GS3' | 'QF' | 'SF' | 'F';
@@ -96,6 +100,8 @@ export interface Tactics {
 export interface PlayerSeasonStats {
   season: number;
   division: Division;
+  leagueId?: LeagueId;
+  clubName?: string;
   ovr: number;
   apps: number;
   goals: number;
@@ -141,19 +147,23 @@ export interface Player {
   recentRatings: number[]; // 直近試合の評価点履歴（覚醒判定用）
   wageAnnualEurM: number;
   contractYearsLeft: number;
+  squadRole?: SquadRole;
   /** 今シーズンの出場成績 */
   seasonApps: number;
   seasonGoals: number;
   seasonAssists: number;
   seasonRatingSum: number;
   history: PlayerSeasonStats[];
-  /** レンタル武者修行中フラグと成績 */
+  /** 実在クラブ間レンタル情報（clubId=貸出先、loanFromClubId=保有元） */
+  loanFromClubId?: string;
+  loanBuyOptionEurM?: number;
+  /** 互換：旧レンタル武者修行中フラグと成績 */
   isLoanedOut?: boolean;
   loanClubName?: string;
   loanApps?: number;
   loanGoals?: number;
   loanRatingSum?: number;
-  /** U-18アカデミー所属情報・U-18リーグ成績・霧レベル（0〜3） */
+  /** U-18アカデミー所属情報・U-18リーグ成績・スカウト判明レベル（0〜3） */
   isAcademy?: boolean;
   scoutReveal?: number; // 0〜3（3でPA・成長型まで完全判明）
   u18Apps?: number;
@@ -188,7 +198,9 @@ export interface Club {
   name: string;
   shortName: string;
   regionName: string;
+  leagueId: LeagueId;
   division: Division;
+  reputation: number; // 30〜99
   country?: string;
   homeRegion?: Region;
   color: string;
@@ -446,6 +458,8 @@ export interface NewsItem {
 export interface DomesticCupState {
   season: number;
   name: string;
+  leagueId?: LeagueId;
+  stageOrder?: CupStage[];
   byeClubIds: string[];
   activeClubIds: string[];
   currentStage: CupStage | 'DONE';
@@ -464,6 +478,7 @@ export interface InternationalCupState {
   season: number;
   name: string;
   domesticQualifierIds: string[];
+  qualifierIds?: string[];
   groups: IntlGroup[];
   currentStage: IntlStage | 'DONE';
   championId?: string;
@@ -474,6 +489,7 @@ export interface InternationalCupState {
 
 export interface SeasonArchive {
   season: number;
+  leagueId?: LeagueId;
   d1ChampionId: string;
   d1ChampionName: string;
   d2ChampionId: string;
@@ -484,6 +500,7 @@ export interface SeasonArchive {
   cupChampionName?: string;
   intlChampionId?: string;
   intlChampionName?: string;
+  leagueChampions?: Partial<Record<LeagueId, { clubId: string; clubName: string }>>;
   playerDivision: DomesticDivision;
   playerRank: number;
   playerCupResult?: string;
@@ -527,9 +544,95 @@ export interface MarketCandidate {
   player: Player;
   scoutLevel: 0 | 1 | 2 | 3;
   askingEurM: number;
+  isFreeAgent?: boolean;
   watchlisted?: boolean;
   negotiationStatus?: 'none' | 'counter' | 'rejected';
   counterEurM?: number;
+}
+
+export interface PendingTransfer {
+  id: string;
+  kind: 'buy' | 'loan_in' | 'market_buy';
+  playerId: string;
+  playerName: string;
+  fromClubId: string;
+  fromClubName: string;
+  toClubId: string;
+  feeEurM: number;
+  wageEurM: number;
+  squadRole?: SquadRole;
+  buyOptionEurM?: number;
+  marketCandidate?: MarketCandidate;
+  agreedSeason: number;
+  agreedRound: number;
+  targetWindow: 'winter' | 'summer';
+}
+
+export interface TransferRecord {
+  id: string;
+  season: number;
+  round: number;
+  window: 'summer' | 'winter';
+  kind: 'permanent' | 'loan' | 'buy_option' | 'free';
+  playerId: string;
+  playerName: string;
+  pos: Position;
+  age: number;
+  ovr: number;
+  fromClubId: string;
+  fromClubName: string;
+  fromLeagueId?: LeagueId;
+  toClubId: string;
+  toClubName: string;
+  toLeagueId?: LeagueId;
+  feeEurM: number;
+}
+
+export interface LightMatchResult {
+  round: number;
+  homeClubId: string;
+  awayClubId: string;
+  homeGoals: number;
+  awayGoals: number;
+}
+
+export interface LightDivisionState {
+  division: DomesticDivision;
+  standings: StandingsRow[];
+  schedule: [string, string][][];
+  recentResults: LightMatchResult[];
+}
+
+export interface LightLeagueState {
+  leagueId: LeagueId;
+  season: number;
+  divisions: Partial<Record<DomesticDivision, LightDivisionState>>;
+  cupChampionId?: string;
+  cupChampionName?: string;
+}
+
+export interface ManagerOffer {
+  id: string;
+  clubId: string;
+  clubName: string;
+  leagueId: LeagueId;
+  division: DomesticDivision;
+  country: string;
+  reputation: number;
+  budgetEurM: number;
+  baseOvr: number;
+  expectation: string;
+  reason: string;
+}
+
+export interface ManagerHistoryEntry {
+  season: number;
+  clubId: string;
+  clubName: string;
+  leagueId: LeagueId;
+  division: DomesticDivision;
+  rank: number;
+  titles: string[];
 }
 
 export interface AutoSimDigest {
@@ -559,10 +662,12 @@ export interface GameState {
   version: number;
   season: number;
   round: number; // 1〜22、23はシーズン終了画面
+  activeLeagueId: LeagueId;
   playerClubId: string;
   clubs: Record<string, Club>;
   players: Record<string, Player>;
   fixtures: Fixture[];
+  lightLeagues: Partial<Record<LeagueId, LightLeagueState>>;
   news: NewsItem[];
   archives: SeasonArchive[];
   currentRoundPlayed: boolean;
@@ -577,11 +682,17 @@ export interface GameState {
   academyPlayers: Player[];
   academyMissions: AcademyScoutMission[];
   academyProspects: AcademyProspect[];
-  /** 世界移籍市場・引き抜きオファー・スカウト調査管理 */
+  /** 世界移籍市場・引き抜きオファー・事前合意・移籍履歴・スカウト調査管理 */
   transferMarket: MarketCandidate[];
   incomingOffers: TransferOffer[];
+  pendingTransfers: PendingTransfer[];
+  transferLog: TransferRecord[];
   freeScoutsLeft?: number;
   clubScoutLevels?: Record<string, 1 | 2 | 3>;
+  /** 監督キャリア（名声・就任オファー・経歴） */
+  managerReputation: number;
+  managerOffers: ManagerOffer[];
+  managerHistory: ManagerHistoryEntry[];
   /** オート進行設定＆直近ダイジェスト */
   autoRotateOnSim: boolean;
   lastAutoDigest: AutoSimDigest | null;

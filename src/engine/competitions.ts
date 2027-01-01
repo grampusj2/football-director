@@ -1,5 +1,5 @@
-// 国内カップ戦（ロイヤルカップ）・国際大会（チャンピオンズカップ）進行エンジン
-import { formatMoney } from './constants';
+// 各国国内カップ戦・国際大会（チャンピオンズカップ）進行エンジン
+import { formatMoney, LEAGUE_CONFIGS, LEAGUE_ORDER } from './constants';
 import { nextId } from './generator';
 import type {
   Club,
@@ -10,6 +10,8 @@ import type {
   InternationalCupState,
   IntlGroup,
   IntlStage,
+  LeagueId,
+  LightLeagueState,
   NewsItem,
   PendingMidweekEvent,
   StandingsRow,
@@ -121,9 +123,9 @@ function getFixtureWinnerId(f: Fixture): string {
   return hp >= ap ? f.homeClubId : f.awayClubId;
 }
 
-export function getFixtureStageLabel(f: Fixture): string {
+export function getFixtureStageLabel(f: Fixture, cupName = DOMESTIC_CUP_NAME): string {
   if (f.competition === 'cup' && f.stage) {
-    return `${DOMESTIC_CUP_NAME} ${CUP_STAGE_LABELS[f.stage as CupStage] ?? f.stage}`;
+    return `${cupName} ${CUP_STAGE_LABELS[f.stage as CupStage] ?? f.stage}`;
   }
   if (f.competition === 'intl' && f.stage) {
     const grp = f.groupName ? `（グループ${f.groupName}）` : '';
@@ -132,9 +134,9 @@ export function getFixtureStageLabel(f: Fixture): string {
   return `${f.division ?? 'D1'} リーグ 第${f.round}節`;
 }
 
-export function getPendingEventLabel(ev: PendingMidweekEvent): string {
+export function getPendingEventLabel(ev: PendingMidweekEvent, cupName = DOMESTIC_CUP_NAME): string {
   if (ev.competition === 'cup') {
-    return `${DOMESTIC_CUP_NAME} ${CUP_STAGE_LABELS[ev.stage as CupStage] ?? ev.stage}`;
+    return `${cupName} ${CUP_STAGE_LABELS[ev.stage as CupStage] ?? ev.stage}`;
   }
   return `${INTL_CUP_NAME} ${INTL_STAGE_LABELS[ev.stage as IntlStage] ?? ev.stage}`;
 }
@@ -163,30 +165,61 @@ export function getNextUserFixture(game: GameState): Fixture | undefined {
   );
 }
 
-/** 国内カップ戦（全36国内クラブ参加）を初期化し、1回戦（D3の8クラブ・4試合）を生成 */
+/** 国内カップ戦（選択国の全クラブ参加：36/24/12クラブ対応）を初期化 */
 export function initDomesticCup(
   season: number,
-  clubs: Record<string, Club>
+  clubs: Record<string, Club>,
+  leagueId: LeagueId = 'ENG'
 ): { cupState: DomesticCupState; fixtures: Fixture[] } {
-  const domestic = Object.values(clubs).filter((c) => c.division !== 'INTL');
-  const d3Clubs = shuffle(domestic.filter((c) => c.division === 'D3'));
-  const r1Clubs = d3Clubs.slice(0, 8);
-  const r1Set = new Set(r1Clubs.map((c) => c.id));
-  const byeClubIds = domestic.filter((c) => !r1Set.has(c.id)).map((c) => c.id);
+  const cfg = LEAGUE_CONFIGS[leagueId];
+  const cupName = cfg.cupName;
+  const domestic = Object.values(clubs).filter((c) => c.leagueId === leagueId);
+  let stageOrder: CupStage[];
+  let r1Clubs: Club[] = [];
+  let byeClubIds: string[] = [];
+
+  if (domestic.length >= 30) {
+    // 36クラブ（ENG）：D3の8クラブがR1、残り28がR32シード
+    stageOrder = ['R1', 'R32', 'R16', 'QF', 'SF', 'F'];
+    const d3Clubs = shuffle(domestic.filter((c) => c.division === 'D3'));
+    r1Clubs = d3Clubs.slice(0, 8);
+    const r1Set = new Set(r1Clubs.map((c) => c.id));
+    byeClubIds = domestic.filter((c) => !r1Set.has(c.id)).map((c) => c.id);
+  } else if (domestic.length >= 18) {
+    // 24クラブ（ESP/GER/ITA/FRA）：D2全12＋D1下位4＝16クラブがR1、D1上位8がR16シード
+    stageOrder = ['R1', 'R16', 'QF', 'SF', 'F'];
+    const d1Sorted = [...domestic.filter((c) => c.division === 'D1')].sort((a, b) => b.baseOvr - a.baseOvr);
+    const seeds = d1Sorted.slice(0, 8);
+    const seedSet = new Set(seeds.map((c) => c.id));
+    byeClubIds = seeds.map((c) => c.id);
+    r1Clubs = shuffle(domestic.filter((c) => !seedSet.has(c.id)));
+  } else {
+    // 12クラブ（EUR）：下位8クラブがR1、上位4がQFシード
+    stageOrder = ['R1', 'QF', 'SF', 'F'];
+    const sorted = [...domestic].sort((a, b) => b.baseOvr - a.baseOvr);
+    const seeds = sorted.slice(0, 4);
+    const seedSet = new Set(seeds.map((c) => c.id));
+    byeClubIds = seeds.map((c) => c.id);
+    r1Clubs = shuffle(domestic.filter((c) => !seedSet.has(c.id)));
+  }
 
   const fixtures: Fixture[] = [];
-  for (let i = 0; i < r1Clubs.length; i += 2) {
+  for (let i = 0; i + 1 < r1Clubs.length; i += 2) {
     const h = r1Clubs[i];
     const a = r1Clubs[i + 1];
-    if (!h || !a) continue;
+    // 格下側をホーム
+    const ht = DIV_RANK_WEIGHT[h.division];
+    const at = DIV_RANK_WEIGHT[a.division];
+    const home = ht > at ? a : h;
+    const away = ht > at ? h : a;
     fixtures.push({
       id: `s${season}_cup_R1_${i / 2}`,
       season,
       competition: 'cup',
       stage: 'R1',
       round: CUP_STAGE_ANCHOR.R1,
-      homeClubId: h.id,
-      awayClubId: a.id,
+      homeClubId: home.id,
+      awayClubId: away.id,
       played: false,
       isKnockout: true,
       neutralVenue: false,
@@ -196,7 +229,9 @@ export function initDomesticCup(
   return {
     cupState: {
       season,
-      name: DOMESTIC_CUP_NAME,
+      name: cupName,
+      leagueId,
+      stageOrder,
       byeClubIds,
       activeClubIds: domestic.map((c) => c.id),
       currentStage: 'R1',
@@ -219,7 +254,7 @@ function buildCupPairings(
   });
 
   const pairs: [string, string][] = [];
-  if (stage === 'R32') {
+  if (stage === 'R32' || (stage === 'R16' && sorted.length === 16)) {
     const half = Math.floor(sorted.length / 2);
     const potTop = shuffle(sorted.slice(0, half));
     const potLow = shuffle(sorted.slice(half));
@@ -250,7 +285,6 @@ function buildCupPairings(
     }
     const c1 = clubs[id1];
     const c2 = clubs[id2];
-    // 格下クラブ側をホームにしてジャイアントキリングを演出
     const t1 = c1 ? DIV_RANK_WEIGHT[c1.division] : 2;
     const t2 = c2 ? DIV_RANK_WEIGHT[c2.division] : 2;
     let homeId = id1;
@@ -289,6 +323,10 @@ export function advanceDomesticCupAfterStage(opts: {
   const { stage, stageFixtures, clubs, playerClubId, newsOut } = opts;
   const cupState: DomesticCupState = structuredClone(opts.cupState);
   const season = cupState.season;
+  const cupName = cupState.name || DOMESTIC_CUP_NAME;
+  if (stageFixtures.length === 0) {
+    return { cupState, newFixtures: [] };
+  }
   const winners: string[] = [];
   const winPrize = CUP_WIN_PRIZE[stage];
 
@@ -317,7 +355,7 @@ export function advanceDomesticCupAfterStage(opts: {
         season,
         round: CUP_STAGE_ANCHOR.F,
         category: 'season',
-        title: `${DOMESTIC_CUP_NAME}決勝：${wClub?.name ?? winId} が王座奪取！`,
+        title: `${cupName}決勝：${wClub?.name ?? winId} が王座奪取！`,
         detail: `${f.homeGoals}-${f.awayGoals}${
           f.homePenalties !== undefined ? `（PK ${f.homePenalties}-${f.awayPenalties}）` : f.extraTime ? '（延長）' : ''
         } で ${lClub?.name ?? loseId} を下し、優勝賞金 ${formatMoney(winPrize)} を獲得しました。`,
@@ -328,7 +366,7 @@ export function advanceDomesticCupAfterStage(opts: {
         season,
         round: CUP_STAGE_ANCHOR[stage],
         category: 'match',
-        title: `${DOMESTIC_CUP_NAME} ${CUP_STAGE_LABELS[stage]}突破！`,
+        title: `${cupName} ${CUP_STAGE_LABELS[stage]}突破！`,
         detail: `勝利賞金 ${formatMoney(winPrize)} を獲得し、次ラウンドへ進出しました。`,
       });
     } else if (loseId === playerClubId) {
@@ -337,7 +375,7 @@ export function advanceDomesticCupAfterStage(opts: {
         season,
         round: CUP_STAGE_ANCHOR[stage],
         category: 'match',
-        title: `${DOMESTIC_CUP_NAME} ${CUP_STAGE_LABELS[stage]}敗退`,
+        title: `${cupName} ${CUP_STAGE_LABELS[stage]}敗退`,
         detail: `惜しくも敗退。リーグ戦に集中して巻き返しましょう。`,
       });
     }
@@ -347,8 +385,9 @@ export function advanceDomesticCupAfterStage(opts: {
     return { cupState, newFixtures: [] };
   }
 
-  const nextIdx = CUP_STAGE_ORDER.indexOf(stage) + 1;
-  const nextStage = CUP_STAGE_ORDER[nextIdx] as Exclude<CupStage, 'R1'>;
+  const order = cupState.stageOrder && cupState.stageOrder.length > 0 ? cupState.stageOrder : CUP_STAGE_ORDER;
+  const nextIdx = order.indexOf(stage) + 1;
+  const nextStage = (order[nextIdx] ?? 'F') as Exclude<CupStage, 'R1'>;
   const nextParticipants = stage === 'R1' ? [...cupState.byeClubIds, ...winners] : winners;
   cupState.currentStage = nextStage;
   cupState.activeClubIds = nextParticipants;
@@ -357,37 +396,68 @@ export function advanceDomesticCupAfterStage(opts: {
   return { cupState, newFixtures };
 }
 
-/** Season 1 用の国際大会出場国内4クラブを選出（D1上位4クラブ） */
+/** 互換用：Season 1 用にENG上位クラブを選出 */
 export function selectInitialIntlQualifiers(clubs: Record<string, Club>): string[] {
-  return Object.values(clubs)
-    .filter((c) => c.division === 'D1')
-    .sort((a, b) => b.baseOvr - a.baseOvr)
-    .slice(0, 4)
-    .map((c) => c.id);
+  return selectIntlQualifiersFromWorld({ clubs });
 }
 
-/** 国際大会（国内4＋海外12＝16クラブ・4グループ×4クラブ）を初期化しGS1〜GS3を生成 */
+/** 欧州6リーグの実際のD1最終順位（初回はbaseOvr順）から国際大会16クラブを選出（ENG3/ESP3/GER3/ITA3/FRA2/EUR2） */
+export function selectIntlQualifiersFromWorld(opts: {
+  clubs: Record<string, Club>;
+  activeLeagueId?: LeagueId;
+  activeD1Standings?: StandingsRow[];
+  lightLeagues?: Partial<Record<LeagueId, LightLeagueState>>;
+}): string[] {
+  const { clubs, activeLeagueId, activeD1Standings, lightLeagues } = opts;
+  const picked: string[] = [];
+  for (const lgId of LEAGUE_ORDER) {
+    const slots = LEAGUE_CONFIGS[lgId].intlSlots;
+    let ids: string[] = [];
+    if (activeLeagueId === lgId && activeD1Standings && activeD1Standings.length > 0) {
+      ids = activeD1Standings.slice(0, slots).map((r) => r.clubId);
+    } else if (lightLeagues?.[lgId]?.divisions?.D1?.standings?.length) {
+      ids = lightLeagues[lgId]!.divisions.D1!.standings.slice(0, slots).map((r) => r.clubId);
+    } else {
+      ids = Object.values(clubs)
+        .filter((c) => c.leagueId === lgId && c.division === 'D1')
+        .sort((a, b) => b.baseOvr - a.baseOvr || b.reputation - a.reputation)
+        .slice(0, slots)
+        .map((c) => c.id);
+    }
+    picked.push(...ids);
+  }
+  return Array.from(new Set(picked)).slice(0, 16);
+}
+
+/** 国際大会（全6リーグ代表16クラブ・4グループ×4・同国回避抽選）を初期化しGS1〜GS3を生成 */
 export function initInternationalCup(
   season: number,
-  domesticQualifierIds: string[],
+  qualifierIds: string[],
   clubs: Record<string, Club>
 ): { intlState: InternationalCupState; fixtures: Fixture[] } {
-  const domShuffled = shuffle(domesticQualifierIds.filter((id) => clubs[id]?.division !== 'INTL')).slice(0, 4);
-  const intlSorted = Object.values(clubs)
-    .filter((c) => c.division === 'INTL')
-    .sort((a, b) => b.baseOvr - a.baseOvr);
-  const pot1 = shuffle(intlSorted.slice(0, 4).map((c) => c.id));
-  const pot2 = shuffle(intlSorted.slice(4, 8).map((c) => c.id));
-  const pot3 = shuffle(intlSorted.slice(8, 12).map((c) => c.id));
-
+  const valid = qualifierIds.filter((id) => Boolean(clubs[id])).slice(0, 16);
+  // 名声＋OVR順で4ポット（各4クラブ）に分割
+  const sorted = [...valid].sort((a, b) => {
+    const ca = clubs[a];
+    const cb = clubs[b];
+    return (cb.baseOvr * 0.7 + cb.reputation * 0.3) - (ca.baseOvr * 0.7 + ca.reputation * 0.3);
+  });
   const groupNames: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
-  const groups: IntlGroup[] = groupNames.map((name, idx) => ({
-    name,
-    clubIds: [pot1[idx], domShuffled[idx], pot2[idx], pot3[idx]].filter(Boolean),
-  }));
+  const groups: IntlGroup[] = groupNames.map((name) => ({ name, clubIds: [] }));
 
-  // 国内出場クラブへ出場ボーナス加算
-  for (const id of domShuffled) {
+  for (let p = 0; p < 4; p++) {
+    const pot = shuffle(sorted.slice(p * 4, p * 4 + 4));
+    for (const cid of pot) {
+      const lg = clubs[cid]?.leagueId;
+      // 同じポットからまだ入っておらず、同国クラブがいないグループを優先
+      const cands = groups.filter((g) => g.clubIds.length === p);
+      const noSameLg = cands.filter((g) => !g.clubIds.some((id) => clubs[id]?.leagueId === lg));
+      const target = noSameLg.length > 0 ? noSameLg[0] : cands[0] ?? groups[0];
+      target.clubIds.push(cid);
+    }
+  }
+
+  for (const id of valid) {
     const c = clubs[id];
     if (c) c.budgetEurM = Math.round((c.budgetEurM + INTL_QUALIFY_BONUS) * 10) / 10;
   }
@@ -424,7 +494,8 @@ export function initInternationalCup(
     intlState: {
       season,
       name: INTL_CUP_NAME,
-      domesticQualifierIds: domShuffled,
+      domesticQualifierIds: valid,
+      qualifierIds: valid,
       groups,
       currentStage: 'GS1',
     },
@@ -686,7 +757,7 @@ export function getClubCupStatusLabel(game: GameState, clubId: string): string {
     )
     .sort((a, b) => CUP_STAGE_ORDER.indexOf(a.stage as CupStage) - CUP_STAGE_ORDER.indexOf(b.stage as CupStage));
   if (myFx.length === 0) {
-    return cup.byeClubIds.includes(clubId) ? '2回戦シード待機' : '-';
+    return cup.byeClubIds.includes(clubId) ? 'シード待機' : '-';
   }
   const latest = myFx[myFx.length - 1];
   const stLabel = CUP_STAGE_LABELS[latest.stage as CupStage] ?? String(latest.stage);
@@ -698,7 +769,8 @@ export function getClubCupStatusLabel(game: GameState, clubId: string): string {
 /** クラブの今シーズン国際大会状況ラベル */
 export function getClubIntlStatusLabel(game: GameState, clubId: string): string {
   const intl = game.intlState;
-  if (!intl || !intl.domesticQualifierIds.includes(clubId)) return '不参加';
+  const qualifiers = intl?.qualifierIds ?? intl?.domesticQualifierIds ?? [];
+  if (!intl || !qualifiers.includes(clubId)) return '不参加';
   if (intl.championId === clubId) return '優勝';
   if (intl.runnerUpId === clubId) return '準優勝';
   const koFx = game.fixtures
