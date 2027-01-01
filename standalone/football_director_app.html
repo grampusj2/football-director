@@ -148,8 +148,12 @@ const REGIONS = {
     scoutCostEurM:1.4, paBonus:2.0, geniusBonus:0.03, tendency:'高意識・大器晩成',
     merit:'プロ意識が全地域最高クラスで伸びやすい・敏捷性・スタミナ・短パスに優れ、晩成・持続型が多い・潜在能力も高い',
     demerit:'高レベルのスカウト網と高い派遣費が必要・小柄な傾向で空中戦は苦手',
-    first:['翔太','蓮','悠斗','颯太','陸','陽向','大地','健太','海斗','拓海','悠真','蒼太','ミンジェ','ヒョヌ'],
-    last:['高橋','佐藤','橘','黒瀬','中村','田中','鈴木','森田','小林','渡辺','伊藤','山本','キム','パク'] },
+    first:['翔太','蓮','悠斗','颯太','陸','陽向','大地','健太','海斗','拓海','悠真','蒼太','陽太','結翔','奏汰','大和'],
+    last:['高橋','佐藤','橘','黒瀬','中村','田中','鈴木','森田','小林','渡辺','伊藤','山本','吉田','斉藤','加藤','松本'],
+    subPools:[
+      { weight:0.72, sep:' ', familyFirst:true, first:['翔太','蓮','悠斗','颯太','陸','陽向','大地','健太','海斗','拓海','悠真','蒼太','陽太','結翔','奏汰','大和'], last:['高橋','佐藤','橘','黒瀬','中村','田中','鈴木','森田','小林','渡辺','伊藤','山本','吉田','斉藤','加藤','松本'] },
+      { weight:0.28, sep:'・', familyFirst:true, first:['ミンジェ','ヒョヌ','ジフン','ジュンホ','ソンミン','テヒョン','ドヒョン','スンウ','ジェソン','カンイン'], last:['キム','パク','イ','チェ','チョン','カン','チョ','ユン','ソン','ファン'] }
+    ] },
   NAM:{ name:'北中米', hOff:0.5, flavor:{speed:3,stamina:3,agility:2},
     scoutCostEurM:1.1, paBonus:1.5, geniusBonus:0.02, tendency:'快足・潜在高め',
     merit:'スピード・スタミナ・敏捷性を兼ね備えた快足アスリートが多い・潜在能力も高め',
@@ -558,7 +562,7 @@ function getInheritableSkillOptions(mentorSks, menteeSks){
       if(yLv===2) continue;
       const rareName = toPlusSkill(base);
       if(yLv===1) out.push({mentorSkill:ms,baseName:base,kind:'upgrade_plus',previewLabel:`${base} → ${rareName}（下位所持・継承率UP）`});
-      else out.push({mentorSkill:ms,baseName:base,kind:'from_plus',previewLabel:`${rareName}（レア直接継承・低確率）`});
+      else out.push({mentorSkill:ms,baseName:base,kind:'from_plus',previewLabel:`${rareName}（レア・低確率）`});
     } else {
       if(yLv>=1) continue;
       out.push({mentorSkill:ms,baseName:base,kind:def.cat==='trait'?'trait':'normal',previewLabel:base});
@@ -705,8 +709,17 @@ function generatePlayer({ clubId, number, mainPosition, targetOVR, age, region, 
   const adj = adjMap[mainPosition]||[];
   if(adj[0]) apt[adj[0]]='A'; if(adj[1]&&Math.random()<0.6) apt[adj[1]]='B';
 
-  const fn=pick(reg.first), ln=pick(reg.last);
-  const name = region==='EAS'?`${ln} ${fn}`:(region==='SAM'&&Math.random()<0.35?fn:`${fn}・${ln}`);
+  let name;
+  if(reg.subPools && reg.subPools.length){
+    const r = Math.random();
+    let acc = 0, sp = reg.subPools[reg.subPools.length - 1];
+    for(const pool of reg.subPools){ acc += pool.weight; if(r < acc){ sp = pool; break; } }
+    const fn = pick(sp.first), ln = pick(sp.last);
+    name = sp.familyFirst ? `${ln}${sp.sep}${fn}` : `${fn}${sp.sep}${ln}`;
+  } else {
+    const fn=pick(reg.first), ln=pick(reg.last);
+    name = region==='EAS'?`${ln} ${fn}`:(region==='SAM'&&Math.random()<0.35?fn:`${fn}・${ln}`);
+  }
   const ovr = calcOVR(attrs, mainPosition);
   const finalPa = Math.max(pa, Math.round(ovr));
   const p = {
@@ -2061,7 +2074,7 @@ function proceedNextSeason(G){
           const res = applyInheritedSkill(y.skills, chosen);
           y.skills = res.nextSkills;
           const title = res.upgraded ? `師弟進化：${y.name}がレアスキル「${res.gainedSkill}」へ昇格`
-            : res.directPlus ? `師弟開眼：${y.name}がレアスキル「${res.gainedSkill}」を直接継承`
+            : res.directPlus ? `師弟開眼：${y.name}がレアスキル「${res.gainedSkill}」を継承`
             : `師弟継承：${y.name}が「${res.gainedSkill}」を習得`;
           const detail = res.upgraded ? `${m.name}からの指導により下位スキル「${chosen.baseName}」が金色のレアスキルへ昇華しました。`
             : res.directPlus ? `${m.name}からの直接指導により稀少な金色のレアスキルを受け継ぎました。`
@@ -2965,7 +2978,7 @@ function renderAcademy(){
               <td class="py-2"><button data-open-pid="${p.id}" class="font-bold hover:underline cursor-pointer text-left">${p.name}</button><div class="text-[var(--muted-foreground)]">${p.archetype}</div>${sks.length?`<div class="flex flex-wrap gap-1 mt-0.5">${sks.map(sk=>skillBadgeHtml(sk,{compact:true})).join('')}</div>`:''}</td>
               <td class="py-2 font-mono ${p.age>=18?'text-[var(--warning)] font-bold':''}">${p.age}歳${p.age>=18?'(最終)':''}<div class="text-[var(--muted-foreground)]">${p.heightCm}cm</div></td>
               <td class="py-2 font-mono font-black text-sm">${Math.round(p.ovr)}</td>
-              <td class="py-2 font-mono">${p.scoutReveal>=3?`<b class="text-[var(--warning)]">PA ${p.potentialAbility}(${paR})</b><div>${GROWTH_LABELS[p.growthType]}</div>`:p.scoutReveal===2?`評価 <b>${paR}</b>`:'調査中(霧)'}</td>
+              <td class="py-2 font-mono">${p.scoutReveal>=3?`<b class="text-[var(--warning)]">PA ${p.potentialAbility}(${paR})</b><div>${GROWTH_LABELS[p.growthType]}</div>`:p.scoutReveal===2?`評価 <b>${paR}</b>`:'調査中（未判明）'}</td>
               <td class="py-2 font-mono">${p.u18Apps}試 ${p.u18Goals}G ${p.u18Assists}A<div class="text-[var(--muted-foreground)]">評価 ${avg}</div></td>
               <td class="py-2 space-y-1">
                 <select data-ac-focus="${p.id}" class="bg-[var(--background)] border border-[var(--border)] rounded px-1.5 py-0.5 w-32">${Object.entries(IND_FOCUS).map(([id,f])=>`<option value="${id}" ${p.trainingFocus===id?'selected':''}>${f.label}</option>`).join('')}</select>
@@ -3048,7 +3061,7 @@ function renderTransfer(){
       <div class="flex flex-wrap justify-between items-center gap-2 border-b border-[var(--border)] pb-1.5">
         <div>
           <span class="font-bold text-sm">${svgIcon('globe','w-4 h-4')} 世界移籍市場（スカウト網 Lv.${c.facilities.scoutLv}）</span>
-          <span class="ml-2 text-[11px] text-[var(--muted-foreground)]">選手名タップで詳細確認・調査するほど潜在の霧が晴れます</span>
+          <span class="ml-2 text-[11px] text-[var(--muted-foreground)]">選手名タップで詳細確認・調査が進むほど能力や潜在評価が判明します</span>
         </div>
         <button id="act-ref-mkt" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">市場更新 (${fmtMoney(0.8)})</button>
       </div>
@@ -3581,7 +3594,7 @@ function renderTraining(){
               ${selMSk.length?selMSk.map(sk=>{
                 const hasOpt = prevOpts.some(o=>o.mentorSkill===sk);
                 const isUp = prevOpts.some(o=>o.mentorSkill===sk && o.kind==='upgrade_plus');
-                return skillBadgeHtml(sk,{muted:!hasOpt,suffix:!hasOpt?'（習得済）':isUp?'（確率UP）':isPlusSkill(sk)?'（直接継承可）':''});
+                return skillBadgeHtml(sk,{muted:!hasOpt,suffix:!hasOpt?'（習得済）':isUp?'（確率UP）':''});
               }).join(''):'<span class="text-[var(--muted-foreground)]">なし</span>'}
             </div>
           </div>` : ''}
@@ -3852,7 +3865,7 @@ function renderModal(){
           return `<div><div class="flex justify-between"><span>${ATTR_LABELS[k]}</span><span class="font-mono font-bold">${df!==0?`<span class="${df>0?'text-[var(--success)]':'text-[var(--error)]'} mr-1">${df>0?'+'+df:df}</span>`:''}${v}</span></div><div class="h-1.5 rounded bar-bg overflow-hidden"><div style="width:${v}%;background:${v>=80?'var(--success)':v>=70?'var(--chart-1)':'var(--muted-foreground)'}" class="h-full"></div></div></div>`;
         }).join('')}
       </div>` : `<div class="py-6 text-center rounded-lg border border-dashed border-[var(--border)] text-[var(--muted-foreground)]">
-        未調査（調査Lv.1）のため詳細20能力は霧に包まれています。<br/>移籍市場で「調査（3,000万円）」を実行すると詳細能力・総合力が判明します。
+        未調査（調査Lv.1）のため詳細20能力はまだ判明していません。<br/>移籍市場で「調査（3,000万円）」を実行すると詳細能力・総合力が判明します。
       </div>`}
     </div>
   </div>`;

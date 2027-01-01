@@ -178,7 +178,7 @@ export const MatchView: React.FC = () => {
           onClick={() => setActiveTab('home')}
           className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs cursor-pointer"
         >
-          ホームへ戻ってオフシーズン処理を行う
+          ホームへ戻って次シーズンへ進む
         </button>
       </div>
     );

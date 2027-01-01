@@ -576,4 +576,79 @@ describe('Football Director Engine — 仕様書準拠テスト', () => {
     expect(avgGoalsLate).toBeGreaterThanOrEqual(2.0);
     expect(avgGoalsLate).toBeLessThanOrEqual(3.1);
   }, 60000);
+
+  it('日本・東亜(EAS)の日韓名前分離と移籍市場の調査・ウォッチリスト・交渉・他クラブ引き抜きが正常動作する', async () => {
+    const { generatePlayer } = await import('../generator');
+    const {
+      evaluateMarketNegotiation,
+      evaluateRivalTransferBid,
+      generateTransferMarket,
+      getScoutedOvrInfo,
+      mergeMarketWithWatchlist,
+    } = await import('../transfer');
+
+    // 1. EAS名前プール：漢字（日本）とカタカナ（韓国）が絶対に混在しないこと
+    const hasKanji = (s: string) => /[\u4e00-\u9fff]/.test(s);
+    const hasKatakana = (s: string) => /[\u30a0-\u30ff]/.test(s);
+    let jpCount = 0;
+    let krCount = 0;
+    for (let i = 0; i < 200; i++) {
+      const p = generatePlayer({ clubId: 'mkt', number: 1, mainPosition: 'CMF', targetOVR: 72, age: 22, region: 'EAS' });
+      const k = hasKanji(p.name);
+      const kata = hasKatakana(p.name);
+      expect(k && kata).toBe(false);
+      if (k) {
+        expect(p.name).toContain(' ');
+        jpCount++;
+      } else {
+        expect(kata).toBe(true);
+        expect(p.name).toContain('・');
+        krCount++;
+      }
+    }
+    expect(jpCount).toBeGreaterThan(80);
+    expect(krCount).toBeGreaterThan(20);
+
+    // 2. スカウトLv.1の推定OVR範囲は実際のOVRを含みつつ決定論的（シード固定）
+    const mkt = generateTransferMarket(2, 'D1');
+    expect(mkt.length).toBeGreaterThanOrEqual(12);
+    const c0 = mkt[0];
+    const info1a = getScoutedOvrInfo(c0.player, 1);
+    const info1b = getScoutedOvrInfo(c0.player, 1);
+    expect(info1a).toEqual(info1b);
+    expect(info1a.exact).toBe(false);
+    expect(Math.round(c0.player.ovr)).toBeGreaterThanOrEqual(info1a.min);
+    expect(Math.round(c0.player.ovr)).toBeLessThanOrEqual(info1a.max);
+    expect(getScoutedOvrInfo(c0.player, 2).exact).toBe(true);
+
+    // 3. ウォッチリスト保持マージ
+    const watched = mkt.slice(0, 3).map((c) => ({ ...c, watchlisted: true }));
+    const fresh = generateTransferMarket(2, 'D1');
+    const merged = mergeMarketWithWatchlist([...watched, ...mkt.slice(3)], fresh);
+    for (const w of watched) {
+      expect(merged.some((m) => m.id === w.id && m.watchlisted)).toBe(true);
+    }
+
+    // 4. 市場値引き交渉＆他クラブ引き抜きオファー評価
+    const neg = evaluateMarketNegotiation(c0, 12, 3);
+    expect(['accepted', 'counter', 'rejected']).toContain(neg.outcome);
+    expect(neg.finalPriceEurM).toBeLessThanOrEqual(c0.askingEurM);
+
+    const g = createNewGame('emkg');
+    expect(g.freeScoutsLeft).toBeGreaterThanOrEqual(1);
+    expect(g.clubScoutLevels).toEqual({});
+    const rivalClub = Object.values(g.clubs).find((cl) => cl.id !== 'emkg' && cl.division === 'D2')!;
+    const rivalSquad = Object.values(g.players).filter((pl) => pl.clubId === rivalClub.id && !pl.isAcademy && !pl.isLoanedOut);
+    const rivalPlayer = rivalSquad.find((pl) => pl.mainPosition !== 'GK')!;
+    const bidRes = evaluateRivalTransferBid({
+      player: rivalPlayer,
+      sellerClub: rivalClub,
+      buyerClub: g.clubs['emkg'],
+      sellerSquad: rivalSquad,
+      offerEurM: 200,
+      scoutLv: 3,
+    });
+    expect(typeof bidRes.accepted).toBe('boolean');
+    expect(bidRes.reason).toBeTruthy();
+  });
 });

@@ -102,6 +102,38 @@ export function getScoutedPaInfo(
   };
 }
 
+export interface ScoutedOvrInfo {
+  exact: boolean;
+  ovr: number;
+  min: number;
+  max: number;
+  text: string;
+}
+
+/** スカウト調査レベルに応じた総合力表示（未調査時は選手ID由来の偏りレンジで暗算防止） */
+export function getScoutedOvrInfo(
+  p: Pick<Player, 'id' | 'name' | 'ovr'>,
+  scoutLevel = 3
+): ScoutedOvrInfo {
+  const ovr = Math.round(p.ovr);
+  if (scoutLevel >= 2) {
+    return { exact: true, ovr, min: ovr, max: ovr, text: `総合 ${ovr}` };
+  }
+  const seed = hashStr(`ovr_${p.id || p.name}`);
+  const width = 4;
+  const offset = (seed % 7) - 3; // -3..+3 の非対称オフセット
+  const center = ovr + offset;
+  const min = clamp(center - width, 45, ovr);
+  const max = clamp(center + width, ovr, 96);
+  return {
+    exact: false,
+    ovr,
+    min,
+    max,
+    text: `推定 ${min}〜${max}`,
+  };
+}
+
 /** スカウト網Lvに応じて全世界の移籍市場候補を生成 */
 export function generateTransferMarket(scoutLv: number, clubDiv: 'D1' | 'D2'): MarketCandidate[] {
   const unlockedRegions = (Object.keys(REGION_UNLOCK_LV) as Region[]).filter(
@@ -151,9 +183,101 @@ export function generateTransferMarket(scoutLv: number, clubDiv: 'D1' | 'D2'): M
       player,
       scoutLevel: scoutLv >= 4 ? 2 : 1,
       askingEurM,
+      watchlisted: false,
+      negotiationStatus: 'none',
     });
   }
   return list.sort((a, b) => b.player.ovr - a.player.ovr);
+}
+
+/** 市場リフレッシュ時に注目リスト（watchlisted）入り選手を最大6名まで引き継ぐ */
+export function mergeMarketWithWatchlist(
+  prevMarket: MarketCandidate[],
+  freshMarket: MarketCandidate[]
+): MarketCandidate[] {
+  const kept = (prevMarket || [])
+    .filter((c) => c.watchlisted)
+    .slice(0, 6)
+    .map((c) => ({ ...c, negotiationStatus: 'none' as const, counterEurM: undefined }));
+  const keptIds = new Set(kept.map((c) => c.player.id));
+  const combined = [...kept, ...freshMarket.filter((c) => !keptIds.has(c.player.id))];
+  return combined.sort((a, b) => Number(Boolean(b.watchlisted)) - Number(Boolean(a.watchlisted)) || b.player.ovr - a.player.ovr);
+}
+
+/** 移籍市場での値引き交渉判定 */
+export function evaluateMarketNegotiation(
+  cand: MarketCandidate,
+  discountPct: number,
+  scoutLv: number
+): { outcome: 'accepted' | 'counter' | 'rejected'; finalPriceEurM: number } {
+  const fairVal = estimateValueEurM(cand.player);
+  const proposed = Math.max(0.4, Math.round(cand.askingEurM * (1 - discountPct / 100) * 10) / 10);
+  const ratioToFair = proposed / Math.max(0.5, fairVal);
+  // 相場に対して割高な提示額ほど値引きが通りやすく、スカウト網Lvも交渉力に寄与
+  const baseSuccess =
+    (ratioToFair >= 1.05 ? 0.68 : ratioToFair >= 0.92 ? 0.48 : ratioToFair >= 0.80 ? 0.28 : 0.14) +
+    (scoutLv - 1) * 0.05;
+  const roll = Math.random();
+  if (roll < clamp(baseSuccess, 0.12, 0.85)) {
+    return { outcome: 'accepted', finalPriceEurM: proposed };
+  }
+  if (roll < clamp(baseSuccess + 0.34, 0.35, 0.95)) {
+    const mid = Math.max(
+      proposed + 0.1,
+      Math.round(((cand.askingEurM + proposed) / 2) * 10) / 10
+    );
+    return { outcome: 'counter', finalPriceEurM: Math.min(cand.askingEurM, mid) };
+  }
+  return { outcome: 'rejected', finalPriceEurM: cand.askingEurM };
+}
+
+/** 他クラブ所属選手の引き抜き想定移籍金を算出 */
+export function getRivalTransferFee(p: Player, sellerClub: Club, buyerClub: Club): number {
+  const fair = estimateValueEurM(p);
+  const divMul = sellerClub.division === 'D1' && buyerClub.division === 'D2' ? 1.28 : sellerClub.division === 'D1' ? 1.18 : 1.10;
+  const symbolMul = p.skills.includes('クラブの象徴') ? 1.35 : 1.0;
+  const youngMul = p.age <= 21 && p.potentialAbility >= 82 ? 1.18 : 1.0;
+  return Math.max(0.8, Math.round(fair * divMul * symbolMul * youngMul * 10) / 10);
+}
+
+/** 他クラブへの獲得オファー成否を判定 */
+export function evaluateRivalTransferBid(opts: {
+  player: Player;
+  sellerClub: Club;
+  buyerClub: Club;
+  sellerSquad: Player[];
+  offerEurM: number;
+  scoutLv: number;
+}): { accepted: boolean; reason: string; expectedEurM: number } {
+  const { player, sellerClub, buyerClub, sellerSquad, offerEurM, scoutLv } = opts;
+  const expectedEurM = getRivalTransferFee(player, sellerClub, buyerClub);
+  if (sellerSquad.length <= 18) {
+    return { accepted: false, reason: `${sellerClub.name}は選手層が手薄なため放出を断りました。`, expectedEurM };
+  }
+  if (player.mainPosition === 'GK' && sellerSquad.filter((x) => x.mainPosition === 'GK').length <= 2) {
+    return { accepted: false, reason: `${sellerClub.name}は控えGK不足のため交渉を拒否しました。`, expectedEurM };
+  }
+  const ratio = offerEurM / Math.max(0.5, expectedEurM);
+  const isSymbol = player.skills.includes('クラブの象徴');
+  const divGapPen = sellerClub.division === 'D1' && buyerClub.division === 'D2' ? -0.18 : 0.04;
+  const chance = clamp(
+    (ratio >= 1.14 ? 0.88 : ratio >= 1.0 ? 0.68 : ratio >= 0.9 ? 0.42 : 0.15) +
+      (scoutLv - 1) * 0.04 +
+      divGapPen -
+      (isSymbol ? 0.25 : 0),
+    0.05,
+    0.95
+  );
+  if (Math.random() < chance) {
+    return { accepted: true, reason: `${sellerClub.name}が移籍オファーを受諾しました！`, expectedEurM };
+  }
+  return {
+    accepted: false,
+    reason: isSymbol
+      ? `${sellerClub.name}はクラブの象徴である${player.name}の放出を拒否しました（さらなる増額が必要）。`
+      : `${sellerClub.name}は条件に納得せずオファーを断りました（目安 ${formatMoney(expectedEurM)} 以上）。`,
+    expectedEurM,
+  };
 }
 
 /** 活躍した自クラブ若手・主力に対する他クラブからの引き抜きオファー抽選 */

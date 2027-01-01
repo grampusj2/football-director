@@ -403,7 +403,7 @@ export const AcademyView: React.FC = () => {
                           <div className="text-slate-500 font-sans">調査中（もうすぐ確定）</div>
                         </div>
                       ) : (
-                        <span className="text-slate-500">評価中（霧）</span>
+                        <span className="text-slate-500">調査中（未判明）</span>
                       )}
                     </td>
                     <td className="py-2 px-1.5 font-mono text-slate-300">

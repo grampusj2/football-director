@@ -19,7 +19,12 @@ import {
   processWeeklyPlayerDevelopment,
 } from './growth';
 import { simulateFixtureFast } from './match';
-import { generateTransferMarket, maybeGenerateIncomingOffers, processLoanedOutPlayersWeekly } from './transfer';
+import {
+  generateTransferMarket,
+  maybeGenerateIncomingOffers,
+  mergeMarketWithWatchlist,
+  processLoanedOutPlayersWeekly,
+} from './transfer';
 import type {
   AutoSimDigest,
   Club,
@@ -179,6 +184,8 @@ export function createNewGame(playerClubId: string, customClub?: import('./const
     academyProspects: [],
     transferMarket,
     incomingOffers: [],
+    freeScoutsLeft: myClub.facilities.scoutLv,
+    clubScoutLevels: {},
     autoRotateOnSim: true,
     lastAutoDigest: null,
   };
@@ -310,7 +317,10 @@ export function commitRoundResults(
   });
   const transferMarket =
     round === 11
-      ? generateTransferMarket(myClub.facilities.scoutLv, myClub.division)
+      ? mergeMarketWithWatchlist(
+          prevState.transferMarket,
+          generateTransferMarket(myClub.facilities.scoutLv, myClub.division)
+        )
       : prevState.transferMarket;
 
   // 7. CPUクラブは次節の最適スタメンへ自動更新
@@ -334,7 +344,7 @@ export function commitRoundResults(
       round: 22,
       category: 'youth',
       title: `シーズン${season}全22節が終了！最終順位確定`,
-      detail: `オフシーズンへ突入します。順位賞金・昇降格・アカデミー昇格を確認して次シーズンへ進みましょう。`,
+      detail: `シーズン終了です。順位賞金・昇降格・アカデミー昇格を確認して次シーズンへ進みましょう。`,
     });
   }
 
@@ -352,6 +362,7 @@ export function commitRoundResults(
     academyProspects: academyRes.academyProspects,
     transferMarket,
     incomingOffers,
+    freeScoutsLeft: myClub.facilities.scoutLv,
   };
 }
 
@@ -782,8 +793,17 @@ export function startNextSeason(
     ...generateDoubleRoundRobin(nextSeason, 'D2', d2Ids),
   ];
 
-  // 新シーズン移籍市場リフレッシュ
-  const nextMarket = generateTransferMarket(myClub.facilities.scoutLv, myClub.division);
+  // 新シーズン移籍市場リフレッシュ（注目リストは維持）
+  const nextMarket = mergeMarketWithWatchlist(
+    prevState.transferMarket,
+    generateTransferMarket(myClub.facilities.scoutLv, myClub.division)
+  );
+  const nextClubScoutLevels: Record<string, 1 | 2 | 3> = {};
+  for (const [pid, lv] of Object.entries(prevState.clubScoutLevels || {})) {
+    if (players[pid] && players[pid].clubId !== prevState.playerClubId) {
+      nextClubScoutLevels[pid] = lv;
+    }
+  }
 
   for (const c of Object.values(clubs)) {
     const squad = Object.values(players).filter((p) => p.clubId === c.id);
@@ -824,6 +844,8 @@ export function startNextSeason(
     academyPlayers: nextAcademyPlayers,
     transferMarket: nextMarket,
     incomingOffers: [],
+    freeScoutsLeft: myClub.facilities.scoutLv,
+    clubScoutLevels: nextClubScoutLevels,
     lastAutoDigest: null,
   };
 }

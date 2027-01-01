@@ -253,14 +253,31 @@ export function generatePlayer(opts: {
     if (adj.length > 2 && Math.random() < 0.45) positionAptitude[adj[2]] = 'C';
   }
 
-  const fName = pick(regObj.first);
-  const lName = pick(regObj.last);
-  const name =
-    region === 'EAS'
-      ? `${lName} ${fName}`
-      : region === 'SAM' && Math.random() < 0.35
-      ? fName
-      : `${fName}・${lName}`;
+  let name: string;
+  if (regObj.subPools && regObj.subPools.length > 0) {
+    const totalW = regObj.subPools.reduce((s, sp) => s + sp.weight, 0);
+    let rPick = Math.random() * totalW;
+    let pool = regObj.subPools[0];
+    for (const sp of regObj.subPools) {
+      rPick -= sp.weight;
+      if (rPick <= 0) {
+        pool = sp;
+        break;
+      }
+    }
+    const fName = pick(pool.first);
+    const lName = pick(pool.last);
+    name = pool.familyFirst ? `${lName}${pool.sep}${fName}` : `${fName}${pool.sep}${lName}`;
+  } else {
+    const fName = pick(regObj.first);
+    const lName = pick(regObj.last);
+    name =
+      region === 'EAS'
+        ? `${lName} ${fName}`
+        : region === 'SAM' && Math.random() < 0.35
+        ? fName
+        : `${fName}・${lName}`;
+  }
 
   const ovr = calcOVR(attrs, mainPosition);
   const finalPa = Math.max(potentialAbility, Math.round(ovr));

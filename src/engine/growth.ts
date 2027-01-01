@@ -456,7 +456,7 @@ export function processSeasonEndDevelopment(opts: {
           const title = res.upgraded
             ? `師弟進化：${mentee.name} がレアスキル「${res.gainedSkill}」へ昇格`
             : res.directPlus
-            ? `師弟開眼：${mentee.name} がレアスキル「${res.gainedSkill}」を直接継承`
+            ? `師弟開眼：${mentee.name} がレアスキル「${res.gainedSkill}」を継承`
             : `師弟継承：${mentee.name} が「${res.gainedSkill}」を習得`;
           const detail = res.upgraded
             ? `${mentor.name} からの指導により、下位スキル「${chosen.baseName}」が金色のレアスキルへ昇華しました。`

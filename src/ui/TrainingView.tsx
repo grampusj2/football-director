@@ -303,7 +303,7 @@ export const TrainingView: React.FC = () => {
                               key={sk}
                               skill={sk}
                               muted={!hasOpt}
-                              suffix={!hasOpt ? '（習得済）' : isUpgrade ? '（確率UP）' : isPlusSkill(sk) ? '（直接継承可）' : undefined}
+                              suffix={!hasOpt ? '（習得済）' : isUpgrade ? '（確率UP）' : undefined}
                             />
                           );
                         })

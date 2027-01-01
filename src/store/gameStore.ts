@@ -15,7 +15,13 @@ import {
 import { sanitizeMentoringPairs } from '../engine/growth';
 import { normalizeSkills } from '../engine/skills';
 import { autoSimulateRounds, commitRoundResults, createNewGame, startNextSeason } from '../engine/season';
-import { generateTransferMarket, upgradeClubFacility } from '../engine/transfer';
+import {
+  evaluateMarketNegotiation,
+  evaluateRivalTransferBid,
+  generateTransferMarket,
+  mergeMarketWithWatchlist,
+  upgradeClubFacility,
+} from '../engine/transfer';
 import type {
   AcademyFocusType,
   ClubFacilities,
@@ -96,9 +102,17 @@ interface StoreState {
   setAcademyPlayerConvert: (academyPlayerId: string, pos: Position | undefined) => void;
 
   // 移籍・レンタル・経営・施設投資
-  scoutMarketCandidate: (candidateId: string) => { ok: boolean; error?: string };
-  buyMarketCandidate: (candidateId: string) => { ok: boolean; error?: string };
+  scoutMarketCandidate: (candidateId: string) => { ok: boolean; usedFree?: boolean; error?: string };
+  scoutMarketBatch: (candidateIds: string[]) => { ok: boolean; count: number; freeUsed: number; costEurM: number; error?: string };
+  toggleMarketWatchlist: (candidateId: string) => void;
+  negotiateMarketCandidate: (
+    candidateId: string,
+    discountPct: number
+  ) => { ok: boolean; outcome?: 'accepted' | 'counter' | 'rejected'; finalPrice?: number; message?: string; error?: string };
+  buyMarketCandidate: (candidateId: string, overridePriceEurM?: number) => { ok: boolean; error?: string };
   refreshTransferMarket: () => { ok: boolean; error?: string };
+  scoutClubPlayer: (playerId: string) => { ok: boolean; usedFree?: boolean; error?: string };
+  offerClubPlayer: (playerId: string, offerEurM: number) => { ok: boolean; accepted?: boolean; message?: string; error?: string };
   sendPlayerOnLoan: (playerId: string) => { ok: boolean; error?: string };
   respondTransferOffer: (offerId: string, accept: boolean) => { ok: boolean; error?: string };
   sellOwnPlayerQuick: (playerId: string) => { ok: boolean; error?: string };
@@ -225,6 +239,8 @@ function migrateGameState(raw: GameState): GameState {
       (club ? generateTransferMarket(club.facilities.scoutLv, club.division) : [])
     ).map((mc) => ({ ...mc, player: normPlayer(mc.player) })),
     incomingOffers: validOffers,
+    freeScoutsLeft: raw.freeScoutsLeft ?? (club ? club.facilities.scoutLv : 1),
+    clubScoutLevels: raw.clubScoutLevels ?? {},
     autoRotateOnSim: raw.autoRotateOnSim ?? true,
     lastAutoDigest: raw.lastAutoDigest ?? null,
   };
@@ -819,28 +835,149 @@ export const useGameStore = create<StoreState>((set, get) => ({
     if (!target) return { ok: false, error: '対象の候補が見つかりません。' };
     if (target.scoutLevel >= 3) return { ok: false, error: 'すでに精密調査済み（最高Lv.3）です。' };
     const club = g.clubs[g.playerClubId];
-    if (club.budgetEurM < 0.3) return { ok: false, error: `調査費（${formatMoney(0.3)}）が不足しています。` };
+    const freeLeft = g.freeScoutsLeft ?? club.facilities.scoutLv;
+    const useFree = freeLeft > 0;
+    if (!useFree && club.budgetEurM < 0.3) {
+      return { ok: false, error: `無料調査枠がなく、追加調査費（${formatMoney(0.3)}）も不足しています。` };
+    }
     const nextMarket = g.transferMarket.map((c) =>
       c.id === candidateId ? { ...c, scoutLevel: Math.min(3, c.scoutLevel + 1) as 0 | 1 | 2 | 3 } : c
     );
-    const nextGame = {
+    const nextClub = useFree
+      ? club
+      : { ...club, budgetEurM: Math.round((club.budgetEurM - 0.3) * 10) / 10 };
+    const nextGame: GameState = {
       ...g,
-      clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: Math.round((club.budgetEurM - 0.3) * 10) / 10 } },
+      clubs: { ...g.clubs, [club.id]: nextClub },
       transferMarket: nextMarket,
+      freeScoutsLeft: useFree ? freeLeft - 1 : freeLeft,
     };
     persistGame(nextGame);
     set({ game: nextGame });
-    return { ok: true };
+    return { ok: true, usedFree: useFree };
   },
 
-  buyMarketCandidate: (candidateId) => {
+  scoutMarketBatch: (candidateIds) => {
+    const g = get().game;
+    if (!g) return { ok: false, count: 0, freeUsed: 0, costEurM: 0, error: 'ゲーム未開始' };
+    const club = g.clubs[g.playerClubId];
+    const idSet = new Set(candidateIds);
+    const targets = g.transferMarket.filter((c) => idSet.has(c.id) && c.scoutLevel < 3);
+    if (targets.length === 0) {
+      return { ok: false, count: 0, freeUsed: 0, costEurM: 0, error: '調査できる候補がありません（すべて精密調査済み）。' };
+    }
+    let freeLeft = g.freeScoutsLeft ?? club.facilities.scoutLv;
+    let budget = club.budgetEurM;
+    const upgradedIds = new Set<string>();
+    let freeUsed = 0;
+    let costEurM = 0;
+
+    for (const c of targets) {
+      if (freeLeft > 0) {
+        freeLeft--;
+        freeUsed++;
+        upgradedIds.add(c.id);
+      } else if (budget >= 0.3) {
+        budget = Math.round((budget - 0.3) * 10) / 10;
+        costEurM = Math.round((costEurM + 0.3) * 10) / 10;
+        upgradedIds.add(c.id);
+      } else {
+        break;
+      }
+    }
+    if (upgradedIds.size === 0) {
+      return { ok: false, count: 0, freeUsed: 0, costEurM: 0, error: `予算不足のため一括調査できません（1名 ${formatMoney(0.3)}）。` };
+    }
+    const nextMarket = g.transferMarket.map((c) =>
+      upgradedIds.has(c.id) ? { ...c, scoutLevel: Math.min(3, c.scoutLevel + 1) as 0 | 1 | 2 | 3 } : c
+    );
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: budget } },
+      transferMarket: nextMarket,
+      freeScoutsLeft: freeLeft,
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true, count: upgradedIds.size, freeUsed, costEurM };
+  },
+
+  toggleMarketWatchlist: (candidateId) => {
+    const g = get().game;
+    if (!g) return;
+    const nextMarket = g.transferMarket.map((c) =>
+      c.id === candidateId ? { ...c, watchlisted: !c.watchlisted } : c
+    );
+    const nextGame = { ...g, transferMarket: nextMarket };
+    persistGame(nextGame);
+    set({ game: nextGame });
+  },
+
+  negotiateMarketCandidate: (candidateId, discountPct) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const cand = g.transferMarket.find((c) => c.id === candidateId);
+    if (!cand) return { ok: false, error: '選手が見つかりません。' };
+    if (cand.negotiationStatus === 'rejected') {
+      return { ok: false, error: '先方が交渉を打ち切っています（提示額での即決獲得のみ可能）。' };
+    }
+    const club = g.clubs[g.playerClubId];
+    const res = evaluateMarketNegotiation(cand, discountPct, club.facilities.scoutLv);
+    if (res.outcome === 'accepted') {
+      const nextMarket = g.transferMarket.map((c) =>
+        c.id === candidateId
+          ? { ...c, askingEurM: res.finalPriceEurM, negotiationStatus: 'none' as const, counterEurM: undefined }
+          : c
+      );
+      const nextGame = { ...g, transferMarket: nextMarket };
+      persistGame(nextGame);
+      set({ game: nextGame });
+      return {
+        ok: true,
+        outcome: 'accepted',
+        finalPrice: res.finalPriceEurM,
+        message: `交渉成功！${cand.player.name} の移籍金が ${formatMoney(res.finalPriceEurM)} へ引き下げられました！`,
+      };
+    }
+    if (res.outcome === 'counter') {
+      const nextMarket = g.transferMarket.map((c) =>
+        c.id === candidateId
+          ? { ...c, negotiationStatus: 'counter' as const, counterEurM: res.finalPriceEurM }
+          : c
+      );
+      const nextGame = { ...g, transferMarket: nextMarket };
+      persistGame(nextGame);
+      set({ game: nextGame });
+      return {
+        ok: true,
+        outcome: 'counter',
+        finalPrice: res.finalPriceEurM,
+        message: `先方から歩み寄り案：${formatMoney(res.finalPriceEurM)} なら合意可能との回答が届きました。`,
+      };
+    }
+    const nextMarket = g.transferMarket.map((c) =>
+      c.id === candidateId ? { ...c, negotiationStatus: 'rejected' as const, counterEurM: undefined } : c
+    );
+    const nextGame = { ...g, transferMarket: nextMarket };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return {
+      ok: true,
+      outcome: 'rejected',
+      finalPrice: cand.askingEurM,
+      message: `値引き交渉は決裂しました。獲得するには提示額（${formatMoney(cand.askingEurM)}）での即決が必要です。`,
+    };
+  },
+
+  buyMarketCandidate: (candidateId, overridePriceEurM) => {
     const g = get().game;
     if (!g) return { ok: false, error: 'ゲーム未開始' };
     const cand = g.transferMarket.find((c) => c.id === candidateId);
     if (!cand) return { ok: false, error: '選手が見つかりません。' };
     const club = g.clubs[g.playerClubId];
-    if (club.budgetEurM < cand.askingEurM) {
-      return { ok: false, error: `予算が不足しています（必要: ${formatMoney(cand.askingEurM)}）。` };
+    const price = overridePriceEurM ?? cand.askingEurM;
+    if (club.budgetEurM < price) {
+      return { ok: false, error: `予算が不足しています（必要: ${formatMoney(price)}）。` };
     }
 
     const clubPlayers = Object.values(g.players).filter((p) => p.clubId === club.id);
@@ -859,7 +996,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
     signed.seasonRatingSum = 0;
     signed.contractYearsLeft = 4;
 
-    const nextClub = { ...club, budgetEurM: Math.round((club.budgetEurM - cand.askingEurM) * 10) / 10 };
+    const nextClub = { ...club, budgetEurM: Math.round((club.budgetEurM - price) * 10) / 10 };
     const nextGame: GameState = {
       ...g,
       clubs: { ...g.clubs, [club.id]: nextClub },
@@ -871,7 +1008,7 @@ export const useGameStore = create<StoreState>((set, get) => ({
           season: g.season,
           round: Math.min(22, g.round),
           category: 'transfer' as const,
-          title: `完全移籍獲得：${signed.name}（#${signed.number} / ${formatMoney(cand.askingEurM)}）`,
+          title: `完全移籍獲得：${signed.name}（#${signed.number} / ${formatMoney(price)}）`,
           detail: `${signed.mainPosition}・${signed.age}歳・総合${Math.round(signed.ovr)} が新加入しました！`,
         },
         ...g.news,
@@ -892,11 +1029,123 @@ export const useGameStore = create<StoreState>((set, get) => ({
     const nextGame = {
       ...g,
       clubs: { ...g.clubs, [club.id]: { ...club, budgetEurM: Math.round((club.budgetEurM - 0.8) * 10) / 10 } },
-      transferMarket: generateTransferMarket(club.facilities.scoutLv, club.division),
+      transferMarket: mergeMarketWithWatchlist(
+        g.transferMarket,
+        generateTransferMarket(club.facilities.scoutLv, club.division)
+      ),
     };
     persistGame(nextGame);
     set({ game: nextGame });
     return { ok: true };
+  },
+
+  scoutClubPlayer: (playerId) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const p = g.players[playerId];
+    if (!p || p.clubId === g.playerClubId) return { ok: false, error: '対象の他クラブ選手が見つかりません。' };
+    const club = g.clubs[g.playerClubId];
+    const baseLv: 1 | 2 | 3 = club.facilities.scoutLv >= 5 ? 2 : 1;
+    const curLv = g.clubScoutLevels?.[playerId] ?? baseLv;
+    if (curLv >= 3) return { ok: false, error: 'すでに精密調査済み（最高Lv.3）です。' };
+    const freeLeft = g.freeScoutsLeft ?? club.facilities.scoutLv;
+    const useFree = freeLeft > 0;
+    if (!useFree && club.budgetEurM < 0.3) {
+      return { ok: false, error: `無料調査枠がなく、追加調査費（${formatMoney(0.3)}）も不足しています。` };
+    }
+    const nextLv = Math.min(3, curLv + 1) as 1 | 2 | 3;
+    const nextClub = useFree
+      ? club
+      : { ...club, budgetEurM: Math.round((club.budgetEurM - 0.3) * 10) / 10 };
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [club.id]: nextClub },
+      freeScoutsLeft: useFree ? freeLeft - 1 : freeLeft,
+      clubScoutLevels: { ...(g.clubScoutLevels || {}), [playerId]: nextLv },
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return { ok: true, usedFree: useFree };
+  },
+
+  offerClubPlayer: (playerId, offerEurM) => {
+    const g = get().game;
+    if (!g) return { ok: false, error: 'ゲーム未開始' };
+    const target = g.players[playerId];
+    if (!target || target.clubId === g.playerClubId) {
+      return { ok: false, error: '対象の選手が見つかりません。' };
+    }
+    const myClub = g.clubs[g.playerClubId];
+    const sellerClub = g.clubs[target.clubId];
+    if (!sellerClub) return { ok: false, error: '所属クラブが見つかりません。' };
+    if (myClub.budgetEurM < offerEurM) {
+      return { ok: false, error: `予算が不足しています（提示額: ${formatMoney(offerEurM)}）。` };
+    }
+    const mySquad = Object.values(g.players).filter((p) => p.clubId === myClub.id);
+    if (mySquad.length >= 40) {
+      return { ok: false, error: 'トップチーム登録上限（40名）に達しています。整理してから獲得してください。' };
+    }
+    const sellerSquad = Object.values(g.players).filter((p) => p.clubId === sellerClub.id && !p.isLoanedOut);
+    const evalRes = evaluateRivalTransferBid({
+      player: target,
+      sellerClub,
+      buyerClub: myClub,
+      sellerSquad,
+      offerEurM,
+      scoutLv: myClub.facilities.scoutLv,
+    });
+    if (!evalRes.accepted) {
+      return { ok: true, accepted: false, message: evalRes.reason };
+    }
+
+    const signed = structuredClone(target);
+    signed.clubId = myClub.id;
+    signed.isLoanedOut = false;
+    signed.number = assignUniqueSquadNumber(mySquad, target.number);
+    signed.seasonStartAttributes = { ...signed.attributes };
+    signed.seasonStartPa = signed.potentialAbility;
+    signed.contractYearsLeft = 4;
+
+    const nextPlayers = { ...g.players, [signed.id]: signed };
+    const nextSellerSquad = Object.values(nextPlayers).filter((p) => p.clubId === sellerClub.id);
+    const sellerAuto = autoPickLineup(nextSellerSquad, sellerClub.tactics.formation);
+    const nextSellerClub = {
+      ...sellerClub,
+      budgetEurM: Math.round((sellerClub.budgetEurM + offerEurM) * 10) / 10,
+      tactics: { ...sellerClub.tactics, lineupIds: sellerAuto.lineupIds, benchIds: sellerAuto.benchIds },
+      mentoringPairs: sanitizeMentoringPairs(sellerClub, nextPlayers),
+    };
+    const nextMyClub = {
+      ...myClub,
+      budgetEurM: Math.round((myClub.budgetEurM - offerEurM) * 10) / 10,
+    };
+    const nextScoutLevels = { ...(g.clubScoutLevels || {}) };
+    delete nextScoutLevels[signed.id];
+
+    const nextGame: GameState = {
+      ...g,
+      clubs: { ...g.clubs, [myClub.id]: nextMyClub, [sellerClub.id]: nextSellerClub },
+      players: nextPlayers,
+      clubScoutLevels: nextScoutLevels,
+      news: [
+        {
+          id: nextId('news'),
+          season: g.season,
+          round: Math.min(22, g.round),
+          category: 'transfer' as const,
+          title: `リーグ内移籍成立：${signed.name}（${sellerClub.shortName} → ${myClub.shortName} / ${formatMoney(offerEurM)}）`,
+          detail: `${sellerClub.name}から ${signed.mainPosition}・${signed.age}歳・総合${Math.round(signed.ovr)} を獲得しました！`,
+        },
+        ...g.news,
+      ].slice(0, 80),
+    };
+    persistGame(nextGame);
+    set({ game: nextGame });
+    return {
+      ok: true,
+      accepted: true,
+      message: `${sellerClub.name}から ${signed.name} を ${formatMoney(offerEurM)} で獲得しました！`,
+    };
   },
 
   sendPlayerOnLoan: (playerId) => {
@@ -1068,13 +1317,21 @@ export const useGameStore = create<StoreState>((set, get) => ({
     };
     const nextMarket =
       key === 'scoutLv'
-        ? generateTransferMarket(club.facilities.scoutLv, club.division)
+        ? mergeMarketWithWatchlist(
+            g.transferMarket,
+            generateTransferMarket(club.facilities.scoutLv, club.division),
+          )
         : g.transferMarket;
+    const nextFreeScouts =
+      key === 'scoutLv'
+        ? (g.freeScoutsLeft ?? Math.max(1, club.facilities.scoutLv - 1)) + 1
+        : g.freeScoutsLeft;
 
     const nextGame: GameState = {
       ...g,
       clubs: { ...g.clubs, [club.id]: club },
       transferMarket: nextMarket,
+      freeScoutsLeft: nextFreeScouts,
       news: [
         {
           id: nextId('news'),

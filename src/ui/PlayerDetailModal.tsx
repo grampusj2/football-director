@@ -10,7 +10,7 @@ import {
 } from '../engine/constants';
 import { estimateValueEurM, estimateWageEurM } from '../engine/generator';
 import { getSkillDef, getSkillDescription, isPlusSkill, normalizeSkills, SKILL_CATEGORY_LABELS } from '../engine/skills';
-import { evalTransferPrice, getScoutedPaInfo } from '../engine/transfer';
+import { evalTransferPrice, getScoutedOvrInfo, getScoutedPaInfo } from '../engine/transfer';
 import type { IndividualFocusId, Position } from '../engine/types';
 import { useGameStore } from '../store/gameStore';
 import { RadarChart } from './RadarChart';
@@ -28,6 +28,8 @@ export const PlayerDetailModal: React.FC = () => {
     setAcademyPlayerFocus,
     setAcademyPlayerConvert,
     promoteAcademyPlayer,
+    scoutMarketCandidate,
+    scoutClubPlayer,
   } = useGameStore();
   if (!game || !selectedPlayerId) return null;
   const academyPlayer = game.academyPlayers.find((ap) => ap.id === selectedPlayerId);
@@ -38,20 +40,29 @@ export const PlayerDetailModal: React.FC = () => {
   const isAcademyPlayer = Boolean(academyPlayer);
   const isMarketPlayer = Boolean(marketItem && !game.players[selectedPlayerId] && !academyPlayer);
   const isOwnPlayer = isAcademyPlayer || p.clubId === game.playerClubId;
-  const mktLv = isMarketPlayer ? marketItem!.scoutLevel : 3;
-  const showAttrs = !isMarketPlayer || mktLv >= 2;
-  const showExactOvr = !isMarketPlayer || mktLv >= 2;
+  const isRivalPlayer = !isOwnPlayer && !isMarketPlayer;
+  const myClub = game.clubs[game.playerClubId];
+  const freeScoutsLeft = game.freeScoutsLeft ?? myClub.facilities.scoutLv;
+  const rivalClub = isRivalPlayer ? game.clubs[p.clubId] : undefined;
+  const scoutLv = isMarketPlayer
+    ? marketItem!.scoutLevel
+    : isRivalPlayer
+    ? game.clubScoutLevels?.[p.id] ?? (myClub.facilities.scoutLv >= 5 ? 2 : 1)
+    : 3;
+  const showAttrs = isOwnPlayer || scoutLv >= 2;
+  const ovrInfo = isOwnPlayer ? { exact: true, ovr: Math.round(p.ovr), min: Math.round(p.ovr), max: Math.round(p.ovr), text: `総合 ${Math.round(p.ovr)}` } : getScoutedOvrInfo(p, scoutLv);
 
   const valM = estimateValueEurM(p);
   const avgRat = isAcademyPlayer
     ? p.u18Apps ? (p.u18RatingSum! / p.u18Apps).toFixed(2) : '-'
     : p.seasonApps > 0 ? (p.seasonRatingSum / p.seasonApps).toFixed(2) : '-';
-  const paInfo = isMarketPlayer
-    ? getScoutedPaInfo(p, mktLv)
-    : getScoutedPaInfo(p, !isAcademyPlayer || (p.scoutReveal || 0) >= 3 ? 3 : 2);
+  const paInfo =
+    isMarketPlayer || isRivalPlayer
+      ? getScoutedPaInfo(p, scoutLv)
+      : getScoutedPaInfo(p, !isAcademyPlayer || (p.scoutReveal || 0) >= 3 ? 3 : 2);
   const paRank = paInfo.rank;
   const showExactPA = isOwnPlayer ? !isAcademyPlayer || (p.scoutReveal || 1) >= 3 : paInfo.exact;
-  const priceEval = isMarketPlayer ? evalTransferPrice(marketItem!.askingEurM, valM, 'buy') : null;
+  const priceEval = isMarketPlayer && scoutLv >= 2 ? evalTransferPrice(marketItem!.askingEurM, valM, 'buy') : null;
   const priceBadgeCls =
     priceEval?.tone === 'bargain'
       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
@@ -62,6 +73,8 @@ export const PlayerDetailModal: React.FC = () => {
       : priceEval?.tone === 'high'
       ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
       : 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+
+  const canScoutMore = (isMarketPlayer || isRivalPlayer) && scoutLv < 3;
 
   return (
     <div
@@ -85,7 +98,12 @@ export const PlayerDetailModal: React.FC = () => {
               )}
               {isMarketPlayer && (
                 <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">
-                  移籍市場 (調査Lv.{mktLv})
+                  移籍市場（調査Lv.{scoutLv}/3）
+                </span>
+              )}
+              {isRivalPlayer && rivalClub && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
+                  {rivalClub.name}（{rivalClub.division}・調査Lv.{scoutLv}/3）
                 </span>
               )}
               {p.isHomegrown && (
@@ -102,16 +120,16 @@ export const PlayerDetailModal: React.FC = () => {
             <div className="text-slate-400 mt-1">
               {p.archetype} ／ {REGION_CONFIG[p.region].name} ／{' '}
               {showExactPA
-                ? `${GROWTH_TYPE_LABELS[p.growthType]} ／ 潜在 ${p.potentialAbility} (${paRank})`
+                ? `${GROWTH_TYPE_LABELS[p.growthType]} ／ 潜在 ${p.potentialAbility} (${paRank}) ／ プロ意識 ${p.professionalism}`
                 : `潜在評価 ${paRank}・${paInfo.text}（調査中）`}
             </div>
           </div>
           <div className="flex items-center gap-3">
             <div className="text-right font-mono">
-              <div className="text-2xl font-black text-emerald-400">
-                {showExactOvr ? `総合 ${Math.round(p.ovr)}` : `推定 ${Math.max(50, Math.round(p.ovr) - 4)}〜${Math.round(p.ovr) + 4}`}
+              <div className="text-2xl font-black text-emerald-400">{ovrInfo.text}</div>
+              <div className="text-slate-400">
+                {showAttrs ? `相場 ${formatMoney(valM)}` : '相場：要調査'}
               </div>
-              <div className="text-slate-400">相場 {formatMoney(valM)}</div>
             </div>
             <button
               onClick={() => setSelectedPlayerId(null)}
@@ -122,18 +140,42 @@ export const PlayerDetailModal: React.FC = () => {
           </div>
         </div>
 
-        {/* 移籍市場候補の提示額・適正価格比較 */}
-        {isMarketPlayer && priceEval && (
+        {/* 移籍市場・他クラブ選手の調査アクションバー */}
+        {(isMarketPlayer || isRivalPlayer) && (
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-300">
-                提示移籍金：<b className="font-mono text-sm text-emerald-400">{formatMoney(marketItem!.askingEurM)}</b>
-              </span>
-              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${priceBadgeCls}`}>
-                {priceEval.label}
-              </span>
+              {isMarketPlayer && (
+                <>
+                  <span className="text-slate-300">
+                    提示移籍金：<b className="font-mono text-sm text-emerald-400">{formatMoney(marketItem!.askingEurM)}</b>
+                  </span>
+                  {priceEval && (
+                    <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${priceBadgeCls}`}>
+                      {priceEval.label}
+                    </span>
+                  )}
+                  {showAttrs && <span className="font-mono text-slate-400">相場 {formatMoney(valM)}</span>}
+                </>
+              )}
+              {isRivalPlayer && (
+                <span className="text-slate-300">
+                  調査レベル：<b className="text-sky-300 font-mono">Lv.{scoutLv} / 3</b>
+                  {scoutLv === 1 ? '（基礎調査で20能力・総合力が判明）' : scoutLv === 2 ? '（精密調査で確定PA・成長型・プロ意識が判明）' : '（全情報判明済）'}
+                </span>
+              )}
             </div>
-            <span className="font-mono text-slate-400">推定適正相場：{formatMoney(valM)}</span>
+            {canScoutMore && (
+              <button
+                onClick={() => {
+                  if (isMarketPlayer) scoutMarketCandidate(marketItem!.id);
+                  else scoutClubPlayer(p.id);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                {scoutLv === 2 ? '精密調査' : '基礎調査'}（{freeScoutsLeft > 0 ? `無料枠 残${freeScoutsLeft}` : formatMoney(0.3)}）
+              </button>
+            )}
           </div>
         )}
 
@@ -264,7 +306,7 @@ export const PlayerDetailModal: React.FC = () => {
           </div>
         )}
 
-        {/* レーダー＋20能力一覧（未調査の市場候補は霧表示） */}
+        {/* レーダー＋20能力一覧（未調査の候補・他クラブ選手は非公開表示） */}
         {showAttrs ? (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
             <div className="md:col-span-4">
@@ -273,7 +315,7 @@ export const PlayerDetailModal: React.FC = () => {
             <div className="md:col-span-8 grid grid-cols-2 gap-x-4 gap-y-1.5">
               {ATTR_KEYS.map((k) => {
                 const v = Math.round(p.attributes[k]);
-                const diff = isMarketPlayer ? 0 : v - Math.round(p.seasonStartAttributes[k]);
+                const diff = isMarketPlayer || isRivalPlayer ? 0 : v - Math.round(p.seasonStartAttributes[k]);
                 const barColor =
                   v >= 82 ? 'bg-emerald-500' : v >= 72 ? 'bg-sky-500' : v >= 62 ? 'bg-amber-400' : 'bg-slate-500';
                 return (
@@ -304,8 +346,8 @@ export const PlayerDetailModal: React.FC = () => {
               詳細パラメータは未調査です
             </div>
             <p className="text-slate-400">
-              移籍市場の「調査」ボタンを実行すると、正確な総合力と20項目の詳細能力が判明します。<br />
-              さらに「精密調査」で確定ポテンシャルと成長タイプも確認できます。
+              上の「基礎調査」を実行すると、正確な総合力・適正相場・20項目の詳細能力が判明します。<br />
+              さらに「精密調査」で確定ポテンシャル・成長タイプ・プロ意識まで確認できます。
             </p>
           </div>
         )}

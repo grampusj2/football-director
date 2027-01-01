@@ -508,7 +508,7 @@ export function getInheritableSkillOptions(
           mentorSkill: ms,
           baseName: base,
           kind: 'from_plus',
-          previewLabel: `${rareName}（レア直接継承・低確率）`,
+          previewLabel: `${rareName}（レア・低確率）`,
         });
       }
     } else {

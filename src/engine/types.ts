@@ -449,6 +449,9 @@ export interface MarketCandidate {
   player: Player;
   scoutLevel: 0 | 1 | 2 | 3;
   askingEurM: number;
+  watchlisted?: boolean;
+  negotiationStatus?: 'none' | 'counter' | 'rejected';
+  counterEurM?: number;
 }
 
 export interface AutoSimDigest {
@@ -492,9 +495,11 @@ export interface GameState {
   academyPlayers: Player[];
   academyMissions: AcademyScoutMission[];
   academyProspects: AcademyProspect[];
-  /** 世界移籍市場・引き抜きオファー */
+  /** 世界移籍市場・引き抜きオファー・スカウト調査管理 */
   transferMarket: MarketCandidate[];
   incomingOffers: TransferOffer[];
+  freeScoutsLeft?: number;
+  clubScoutLevels?: Record<string, 1 | 2 | 3>;
   /** オート進行設定＆直近ダイジェスト */
   autoRotateOnSim: boolean;
   lastAutoDigest: AutoSimDigest | null;
